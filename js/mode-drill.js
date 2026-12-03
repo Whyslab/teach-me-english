@@ -2,7 +2,7 @@
 // «Формы» (напиши bestemt flertall от et hus) и «Пропуск в предложении».
 import { state } from './store.js';
 import { escapeHtml, shuffle } from './util.js';
-import { displayWord, formsFor, makeCloze, clozeHint } from './norsk.js';
+import { displayWord, formsFor, formTask, makeCloze, clozeHint } from './norsk.js';
 import { $ } from './ui.js';
 import { t } from './session.js';
 
@@ -27,12 +27,24 @@ export function clozeQueue() {
     return items;
 }
 
+// Какая форма нужна, сказано в заголовке (formsQuestion); под словом —
+// образцы на других словах: «пример: et hus → hus, et eple → epler · ubestemt flertall».
 export function renderForms() {
     const q = t.current;
+    const samples = formTask(q.word, q.key)?.samples || [];
+    const sample = samples.length
+        ? `пример: ${samples.map(([from, to]) => `<span lang="nb">${escapeHtml(from)}</span> → <b lang="nb">${escapeHtml(to)}</b>`).join(', ')} · `
+        : '';
     $('tr-prompt').innerHTML = `
         <div class="prompt-main" lang="nb">${escapeHtml(displayWord(q.word))}</div>
         <div class="prompt-sub">${escapeHtml(q.word.translate)}</div>
-        <div class="prompt-label">→ ${escapeHtml(q.no)} <em>${escapeHtml(q.ru)}</em></div>`;
+        <div class="forms-sample">${sample}<span lang="nb">${escapeHtml(q.no)}</span></div>`;
+}
+
+// Заголовок над заданием: «Напиши: множественное число».
+export function formsQuestion(q) {
+    const task = q && formTask(q.word, q.key);
+    return task ? `Напиши: ${task.ru}` : 'Напиши форму';
 }
 
 export function renderCloze() {

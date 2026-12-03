@@ -950,6 +950,10 @@ details.more > :not(summary) + :not(summary) { margin-top: 10px; }
 #training-section .prompt-main { font-size: clamp(2rem, 1.4rem + 2.4vw, 2.75rem); font-weight: 800; color: var(--d-text); text-decoration: underline dashed var(--d-line); text-decoration-thickness: 3px; text-underline-offset: 12px; overflow-wrap: anywhere; }
 #training-section .prompt-sub, #training-section .prompt-label { color: var(--d-muted); }
 #training-section .prompt-sentence { color: var(--d-text); }
+/* «Напиши форму»: образец на другом слове. */
+.forms-sample { margin-top: 14px; font-size: 1.05rem; font-weight: 600; }
+#training-section .forms-sample { color: var(--d-muted); }
+#training-section .forms-sample b { color: var(--d-text); font-weight: 800; }
 /* Письмо: слово (а после ответа — перевод с примером) тоже без коробки. */
 #training-section:is([data-mode="write-no-ru"], [data-mode="write-ru-no"], [data-mode="dictation"]) .flashcard { height: auto; min-height: 0; }
 #training-section:is([data-mode="write-no-ru"], [data-mode="write-ru-no"], [data-mode="dictation"]) .flashcard-front,

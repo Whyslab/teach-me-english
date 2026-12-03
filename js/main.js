@@ -21,6 +21,7 @@ import { trainingActions, initTraining, handleTrainingKey, onTrainingFinished, i
 import { gameActions, handleGameKey, onGameFinished, isGame, renderGameRecords } from './games.js';
 import { checkActions, onCheckApplied } from './check-ui.js';
 import { ioActions, initIo } from './io.js';
+import { initLayoutFix } from './layout.js';
 import { shotActions, initShot } from './shot.js';
 import { openTatoeba, tatoebaActions } from './tatoeba.js';
 
@@ -429,6 +430,7 @@ async function init() {
     initSpeech();   // есть ли на сервере Piper — не ждём, это не блокирует интерфейс
     applyTheme();
     initAddForm();
+    initLayoutFix();
     initList();
     initTraining();
     initIo();

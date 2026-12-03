@@ -14,22 +14,22 @@ export function wordFormHtml(prefix, { open = false } = {}) {
     const formInputs = (list, cls) => list.map(([key, no, ru]) => `
         <label class="form-field ${cls}">
             <span class="form-label">${no} <em>${ru}</em></span>
-            <input type="text" id="${p}-form-${key}" lang="nb" maxlength="60" autocomplete="off" spellcheck="false">
+            <input type="text" id="${p}-form-${key}" lang="nb" data-layout="nb" maxlength="60" autocomplete="off" spellcheck="false">
         </label>`).join('');
 
     return `
     <div class="word-form" data-prefix="${p}">
         <div class="no-row">
-            <input type="text" id="${p}-no" placeholder="слово по-норвежски: et land, å bo…" lang="nb" maxlength="70"
+            <input type="text" id="${p}-no" placeholder="слово по-норвежски: et land, å bo…" lang="nb" data-layout="nb" maxlength="70"
                    autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Норвежское слово">
             <span class="no-letters" aria-label="Норвежские буквы">
                 ${LETTERS.map(ch => `<button type="button" class="no-letter-btn" data-action="insert-char" data-char="${ch}" title="${ch} (Shift — ${ch.toUpperCase()})" tabindex="-1">${ch}</button>`).join('')}
             </span>
         </div>
         <div class="word-preview" id="${p}-preview"></div>
-        <input type="text" id="${p}-ru" placeholder="перевод" maxlength="500" aria-label="Перевод" enterkeyhint="done">
-        <input type="text" id="${p}-example" placeholder="пример по-норвежски (необязательно)" lang="nb" aria-label="Пример">
-        <input type="text" id="${p}-ex-ru" placeholder="перевод примера" aria-label="Перевод примера">
+        <input type="text" id="${p}-ru" placeholder="перевод" lang="ru" data-layout="ru" maxlength="500" aria-label="Перевод" enterkeyhint="done">
+        <input type="text" id="${p}-example" placeholder="пример по-норвежски (необязательно)" lang="nb" data-layout="nb" aria-label="Пример">
+        <input type="text" id="${p}-ex-ru" placeholder="перевод примера" lang="ru" data-layout="ru" aria-label="Перевод примера">
 
         <details class="more" id="${p}-more"${open ? ' open' : ''}>
             <summary>Грамматика и теги</summary>

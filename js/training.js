@@ -12,7 +12,7 @@ import {
 import { renderCard, renderIntro, renderLinks } from './mode-card.js';
 import { buildLesson, followUp, canQuiz, LESSON_MAX, EASY_MODES } from './lesson.js';
 import { genderQueue, renderQuiz, renderGender, evaluateChoice } from './mode-choice.js';
-import { formsQueue, clozeQueue, renderForms, renderCloze, revealCloze } from './mode-drill.js';
+import { formsQueue, clozeQueue, renderForms, formsQuestion, renderCloze, revealCloze } from './mode-drill.js';
 import { showResults } from './results.js';
 import {
     listenAvailable, listenQueue, renderListen, revealListen,
@@ -180,7 +180,7 @@ function render() {
     const noGrades = checksWithoutGrades();
 
     $('tr-mode').textContent = MODE_LABEL[t.mode];
-    $('tr-question').textContent = QUESTION[t.mode] || MODE_LABEL[t.mode];
+    $('tr-question').textContent = t.mode === 'forms' ? formsQuestion(t.current) : QUESTION[t.mode] || MODE_LABEL[t.mode];
     $('tr-mode').disabled = !isCard || t.lesson;
     $('tr-source').textContent = SOURCE_LABEL[t.source] || '';
     $('tr-source').hidden = !SOURCE_LABEL[t.source];
@@ -219,6 +219,11 @@ function render() {
         input.disabled = false;
         const toNorwegian = t.mode !== 'write-no-ru';
         input.lang = toNorwegian ? 'nb' : 'ru';
+        // Набрал не в той раскладке — layout.js поправит буквы. Если в самом
+        // ответе есть латиница («Wi-Fi»), русское поле не правим.
+        const latinAnswer = !toNorwegian && /\p{Script=Latin}/u.test(w.translate || '');
+        input.dataset.layout = latinAnswer ? '' : input.lang;
+        delete input.dataset.layoutOff;
         input.placeholder = t.mode === 'dictation' ? 'что прозвучало? ⏎'
             : toNorwegian ? 'по-норвежски ⏎' : 'перевод ⏎';
         show('tr-letters', toNorwegian);

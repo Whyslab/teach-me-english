@@ -34,6 +34,58 @@ export const ADJ_FORMS = [
     ['plural', 'flertall / bestemt', 'мн. ч. и опр.'],
 ];
 
+// Задание «Напиши форму»: какая форма нужна — словами, без сокращений, и
+// образцы на других словах. У слов на et и у глаголов формы строятся
+// по-разному (hus → hus, eple → epler; snakket, leste), поэтому там два образца:
+// видно, что это пример формы, а не правило.
+const FORM_RU = {
+    defSg:   'определённая форма, ед. число',
+    indefPl: 'множественное число',
+    defPl:   'множественное число, определённая форма',
+    present: 'настоящее время',
+    past:    'прошедшее время',
+    perfect: 'перфект (har + …)',
+    neuter:  'средний род (к et-словам)',
+    plural:  'множественное число и определённая форма',
+};
+const SAMPLES = {
+    nounMF: { show: 1, words: [
+        ['en bil',  { defSg: 'bilen',  indefPl: 'biler',  defPl: 'bilene' }],
+        ['en gutt', { defSg: 'gutten', indefPl: 'gutter', defPl: 'guttene' }]] },
+    nounN: { show: 2, words: [
+        ['et hus',  { defSg: 'huset',  indefPl: 'hus',    defPl: 'husene' }],
+        ['et eple', { defSg: 'eplet',  indefPl: 'epler',  defPl: 'eplene' }],
+        ['et bord', { defSg: 'bordet', indefPl: 'bord',   defPl: 'bordene' }]] },
+    verb: { show: 2, words: [
+        ['å snakke', { present: 'snakker', past: 'snakket', perfect: 'har snakket' }],
+        ['å lese',   { present: 'leser',   past: 'leste',   perfect: 'har lest' }],
+        ['å kjøpe',  { present: 'kjøper',  past: 'kjøpte',  perfect: 'har kjøpt' }]] },
+    adj: { show: 1, words: [
+        ['stor', { neuter: 'stort', plural: 'store' }],
+        ['fin',  { neuter: 'fint',  plural: 'fine' }]] },
+};
+
+function sampleGroup(word) {
+    if (word?.pos === 'noun') return word.gender === 'n' ? SAMPLES.nounN : SAMPLES.nounMF;
+    if (word?.pos === 'verb') return SAMPLES.verb;
+    if (word?.pos === 'adj') return SAMPLES.adj;
+    return null;
+}
+
+// { ru: 'множественное число', samples: [['et hus', 'hus'], ['et eple', 'epler']] }
+// или null. Само спрашиваемое слово в образцы не попадает.
+export function formTask(word, key) {
+    const ru = FORM_RU[key];
+    if (!ru) return null;
+    const group = sampleGroup(word);
+    const asked = stripParticle(word?.original).toLowerCase();
+    const samples = (group?.words || [])
+        .filter(([lemma, forms]) => forms[key] && stripParticle(lemma).toLowerCase() !== asked)
+        .slice(0, group?.show || 0)
+        .map(([lemma, forms]) => [lemma, forms[key]]);
+    return { ru, samples };
+}
+
 export function formsFor(pos) {
     if (pos === 'noun') return NOUN_FORMS;
     if (pos === 'verb') return VERB_FORMS;

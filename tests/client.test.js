@@ -778,3 +778,74 @@ test('cloze hint does not give away the answer when the gap is the word itself',
     const form = clozeHint({ answer: 'liker', word: { original: 'å like', translate: 'нравиться' } });
     assert.match(form, /форма слова/);
 });
+
+// ---------------------------------------------------------------------------
+// layout.js — набрал не в той раскладке
+// ---------------------------------------------------------------------------
+test('fixTyped turns Russian-layout letters into Norwegian in a Norwegian field', async () => {
+    const { fixTyped } = await load('layout.js');
+    const nb = (s) => [...s].reduce((acc, ch) => {
+        const r = fixTyped(ch, 'nb', acc.text, acc.fam);
+        return { text: acc.text.slice(0, acc.text.length - r.replaceBefore) + r.text, fam: r.family };
+    }, { text: '', fam: null }).text;
+    assert.equal(nb('ргы'), 'hus');
+    assert.equal(nb('ыщдуты'), 'solens');
+    assert.equal(nb('пэкф'), 'gæra');
+    assert.equal(nb('ижлук'), 'bøker');
+    assert.equal(nb('Ргы'), 'Hus');
+    assert.equal(nb('hus'), 'hus', 'Latin stays as is');
+    assert.equal(nb('har snakket'), 'har snakket');
+});
+
+test('fixTyped turns Latin-layout keys into Russian in a Russian field, punctuation only after Latin', async () => {
+    const { fixTyped } = await load('layout.js');
+    const ru = (s, fam = null) => [...s].reduce((acc, ch) => {
+        const r = fixTyped(ch, 'ru', acc.text, acc.fam);
+        return { text: acc.text.slice(0, acc.text.length - r.replaceBefore) + r.text, fam: r.family };
+    }, { text: '', fam }).text;
+    assert.equal(ru('ljv'), 'дом');
+    assert.equal(ru('yj;'), 'нож', 'ж after Latin letters');
+    assert.equal(ru('[kt,'), 'хлеб', 'leading [ fixed once a Latin letter follows');
+    assert.equal(ru('[kt,', 'lat'), 'хлеб');
+    assert.equal(ru('k.,jdm'), 'любовь');
+    assert.equal(ru('ckjdj? lfdfnm'), 'слово, давать');
+    assert.equal(ru('åtø'), 'хеж', 'Norwegian-layout letters on the same keys');
+    assert.equal(ru('дом, здание'), 'дом, здание', 'a real comma after Cyrillic stays');
+    assert.equal(ru('Ljv'), 'Дом');
+    assert.equal(ru('дом,k'), 'дом,л', 'a comma glued to a Russian word is a comma');
+    assert.equal(ru('дом ,k'), 'дом бл', 'a lone key before Latin is a letter');
+    assert.equal(ru('1, 2'), '1, 2', 'nothing known — punctuation stays');
+});
+
+test('fixTyped maps shifted Б and Ю to the Norwegian-layout ; and :', async () => {
+    const { fixTyped } = await load('layout.js');
+    assert.equal(fixTyped('Б', 'nb').text, ';');
+    assert.equal(fixTyped('Ю', 'nb').text, ':');
+});
+
+test('formTask says in words which form is wanted and shows samples on other words', async () => {
+    const { formTask } = await load('norsk.js');
+    assert.deepStrictEqual(formTask({ original: 'en stol', pos: 'noun', gender: 'm' }, 'defPl'),
+        { ru: 'множественное число, определённая форма', samples: [['en bil', 'bilene']] });
+    assert.deepStrictEqual(formTask({ original: 'bil', pos: 'noun', gender: 'm' }, 'defSg').samples,
+        [['en gutt', 'gutten']], 'no sample on the asked word itself');
+    assert.deepStrictEqual(formTask({ original: 'et tog', pos: 'noun', gender: 'n' }, 'indefPl').samples,
+        [['et hus', 'hus'], ['et eple', 'epler']], 'et-words get et samples');
+    assert.deepStrictEqual(formTask({ original: 'Et hus', pos: 'noun', gender: 'n' }, 'defSg').samples,
+        [['et eple', 'eplet'], ['et bord', 'bordet']]);
+    assert.deepStrictEqual(formTask({ original: 'å betale', pos: 'verb' }, 'past').samples,
+        [['å snakke', 'snakket'], ['å lese', 'leste']], 'two verbs: the past is built differently');
+    assert.deepStrictEqual(formTask({ original: 'å snakke', pos: 'verb' }, 'perfect').samples,
+        [['å lese', 'har lest'], ['å kjøpe', 'har kjøpt']]);
+    assert.deepStrictEqual(formTask({ original: 'stor', pos: 'adj' }, 'neuter').samples, [['fin', 'fint']]);
+    assert.deepStrictEqual(formTask({}, 'past').samples, [], 'no part of speech — no samples, no crash');
+    assert.equal(formTask({ original: 'x' }, 'nope'), null);
+});
+
+test('fixWhole fixes letters after composed input and leaves punctuation alone', async () => {
+    const { fixWhole } = await load('layout.js');
+    assert.equal(fixWhole('ргы, ижлук', 'nb'), 'hus, bøker');
+    assert.equal(fixWhole('ljv, ckjdj', 'ru'), 'дом, слово');
+    assert.equal(fixWhole('дом', 'ru'), 'дом');
+    assert.equal(fixWhole('hus', 'nb'), 'hus');
+});

@@ -91,6 +91,54 @@ test('dictation plays the word first and checks the Norwegian spelling', async (
     await context.close();
 });
 
+test('forms says which form is wanted; letters typed in the wrong layout are fixed', async () => {
+    const { page, context, errors } = await openApp(browser, server);
+    // Сервер общий на файл: колоду могли загрузить тесты выше.
+    const words = await page.evaluate(() => JSON.parse(localStorage.getItem('myWords') || '[]').length);
+    if (!words) await importA1(page);
+    await page.click('[data-action="start-forms"]');
+    assert.match(await page.textContent('#tr-question'), /^Напиши: \S/);
+    assert.match(await page.textContent('.forms-sample'), /пример: .+ → .+ · \S/);
+    // «hus» на русской раскладке — «ргы»; в норвежском поле должно стать hus.
+    await page.focus('#tr-input');
+    await page.keyboard.type('ргы ижлук');
+    assert.equal(await page.inputValue('#tr-input'), 'hus bøker');
+    // Ctrl+Z работает и после замены: снимает только последнее, не всё поле.
+    await page.keyboard.press('Control+z');
+    const undone = await page.inputValue('#tr-input');
+    assert.ok(undone.length > 0 && 'hus bøker'.startsWith(undone) && undone !== 'hus bøker', undone);
+    await page.keyboard.press('Escape');
+    await closeResults(page);
+
+    // Перевод в окне «Новое слово»: латиница → кириллица, «yj;» → «нож».
+    await openAdd(page);
+    // Окно само ставит фокус в поле слова — ждём и щёлкаем в перевод.
+    await page.waitForTimeout(400);
+    await page.click('#add-ru');
+    await page.keyboard.type('yj; [kt,');
+    assert.equal(await page.inputValue('#add-ru'), 'нож хлеб');
+    // Латиница нарочно («Wi-Fi»): Ctrl+Z сразу после правки выключает её в поле.
+    await page.fill('#add-ru', '');
+    await page.keyboard.type('W');
+    assert.equal(await page.inputValue('#add-ru'), 'Ц');
+    await page.keyboard.press('Control+z');
+    assert.equal(await page.inputValue('#add-ru'), '');
+    await page.keyboard.type('Wi-Fi');
+    assert.equal(await page.inputValue('#add-ru'), 'Wi-Fi');
+    // Ушёл из поля и вернулся — правка снова работает.
+    await page.click('#add-no');
+    await page.click('#add-ru');
+    await page.keyboard.press('End');
+    await page.keyboard.type(' ljv');
+    assert.equal(await page.inputValue('#add-ru'), 'Wi-Fi дом');
+    await page.fill('#add-ru', '');
+    await page.click('#add-no');
+    await page.keyboard.type('ргы');
+    assert.equal(await page.inputValue('#add-no'), 'hus');
+    assert.deepStrictEqual(errors, []);
+    await context.close();
+});
+
 test('cloze shows a sentence with a gap and fills it after the answer', async () => {
     const { page, context, errors } = await openApp(browser, server);
     await page.click('[data-action="start-cloze"]');
