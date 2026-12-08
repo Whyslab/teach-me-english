@@ -25,7 +25,7 @@ const HOST = process.env.HOST || '127.0.0.1';
 const DB_PATH = path.resolve(__dirname, process.env.DATABASE_PATH || './vocab.db');
 
 app.use(cors({
-    origin: process.env.ALLOWED_ORIGINS?.split(',') || ['http://localhost:3000'],
+    origin: process.env.ALLOWED_ORIGINS?.split(',').map(s => s.trim()).filter(Boolean) || ['http://localhost:3000'],
     credentials: true,
     methods: ['GET', 'POST'],
     allowedHeaders: ['Content-Type']
@@ -66,8 +66,11 @@ const limiter = rateLimit({
 });
 
 const db = new sqlite3.Database(DB_PATH, (err) => {
-    if (err) console.error('Ошибка БД:', err.message);
-    else if (process.env.NODE_ENV !== 'test') console.log(`Подключено к базе данных SQLite (${DB_PATH}).`);
+    if (err) {
+        console.error('Ошибка БД:', err.message);
+        // Без базы служба только отвечала бы 500 на всё — пусть systemd увидит сбой.
+        if (require.main === module) process.exit(1);
+    } else if (process.env.NODE_ENV !== 'test') console.log(`Подключено к базе данных SQLite (${DB_PATH}).`);
 });
 
 db.exec(`
@@ -164,7 +167,7 @@ const ready = migrate();
 ready.catch(err => console.error('Миграция базы не удалась:', err.message));
 
 // Запросы к словам ждут окончания миграции.
-app.use(['/api/words', '/api/sync', '/api/state'], (req, res, next) => {
+app.use(['/api/words', '/api/sync', '/api/state', '/api/today', '/api/grammar-mistakes'], (req, res, next) => {
     ready.then(() => next(), (err) => res.status(500).json({ error: 'database not ready: ' + err.message }));
 });
 
@@ -344,7 +347,8 @@ function rowToWord(row) {
         sm2EF: Number(row.sm2EF) || 2.5,
         sm2Interval: Number(row.sm2Interval) || 1,
         sm2Reps: Number(row.sm2Reps) || 0,
-        history: parseJsonArray(row.history),
+        // Старые строки могли сохранить мусор до чистки на записи.
+        history: parseJsonArray(row.history).filter(h => h && typeof h === 'object'),
         addedAt: Number(row.addedAt) || 0,
         pos: POS_VALUES.has(row.pos) ? row.pos : '',
         gender: GENDER_VALUES.has(row.gender) ? row.gender : '',
@@ -415,8 +419,8 @@ function wordParams(w) {
         w.id,
         String(w.original),
         String(w.translate),
-        String(w.example || ''),
-        String(w.exampleTranslate || ''),
+        typeof w.example === 'string' ? w.example.slice(0, 1000) : '',
+        typeof w.exampleTranslate === 'string' ? w.exampleTranslate.slice(0, 1000) : '',
         parseInt(w.level) || 0,
         Number(w.nextReview) || Date.now(),
         parseInt(w.forgetStep) || 0,
@@ -424,7 +428,7 @@ function wordParams(w) {
         Number(w.sm2EF) || 2.5,
         Number(w.sm2Interval) || 1,
         parseInt(w.sm2Reps) || 0,
-        JSON.stringify(Array.isArray(w.history) ? w.history.slice(-30) : []),
+        JSON.stringify(Array.isArray(w.history) ? w.history.filter(h => h && typeof h === 'object' && Number.isFinite(h.ts)).slice(-30) : []),
         Number(w.addedAt) || 0,
         POS_VALUES.has(w.pos) ? (w.pos || '') : '',
         w.pos === 'noun' ? (w.gender || '') : '',
@@ -555,7 +559,7 @@ app.get('/api/today', async (req, res) => {
         const st = await readState();
         const settings = { ...TODAY_DEFAULTS, ...(st.settings || {}) };
         const today = toDayKey();
-        const introducedToday = words.filter(w => w.history.length && toDayKey(w.history[0].ts) === today).length;
+        const introducedToday = words.filter(w => w.history[0]?.ts && toDayKey(w.history[0].ts) === today).length;
         const { reviews, fresh, paused } = selectSession(words, {
             newLimit: Number(settings.newPerDay) || 0,
             introducedToday,
@@ -672,6 +676,15 @@ app.post('/api/state', async (req, res) => {
         console.error('Ошибка сохранения состояния:', err.message);
         res.status(500).json({ error: 'Ошибка сохранения состояния' });
     }
+});
+
+// Ошибки разбора тела (битый JSON, слишком большое тело) — ответом JSON с кодом,
+// а не HTML-страницей со стеком и путями файлов: клиент ждёт JSON.
+app.use((err, req, res, next) => {
+    if (res.headersSent) return next(err);
+    const status = Number(err.status || err.statusCode) || 500;
+    if (status >= 500) console.error('Ошибка запроса:', err.message);
+    res.status(status).json({ error: status >= 500 ? 'internal error' : (err.type || 'bad request') });
 });
 
 // Слушать порт только при прямом запуске (`node server.js`).

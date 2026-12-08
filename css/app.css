@@ -380,6 +380,8 @@ main { max-width: 1120px; margin: 0 auto; padding: 28px 24px 64px; }
 #game-score { font-size: 20px; }
 .game-options { margin-top: 18px; }
 .truth-shown { font-size: 22px; color: var(--text-2); margin-top: 6px; }
+.truth-shown s { opacity: .7; }
+.truth-shown .truth-right { color: var(--d-green-text, var(--green)); }
 .pairs-board { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; width: 100%; max-width: 560px; }
 .pairs-col { display: flex; flex-direction: column; gap: 10px; }
 .pair-tile {
@@ -491,9 +493,18 @@ main { max-width: 1120px; margin: 0 auto; padding: 28px 24px 64px; }
     background: var(--bg-2); border: 1px solid var(--border); font-size: 17px; font-weight: 600;
 }
 .order-token.placed { background: var(--accent-dim); border-color: var(--accent); padding-left: 14px; }
-.order-token:hover { border-color: var(--accent); }
+.order-token:not(:disabled):hover { border-color: var(--accent); }
 .order-token .opt-key { top: 2px; left: 5px; font-size: 9px; }
 .order-answer { margin-top: 12px; color: var(--green); }
+.order-caption { margin-top: 14px; color: var(--text-3); font-size: .85rem; font-weight: 700; }
+.order-caption + .order-line { margin-top: 6px; }
+.order-token:disabled { cursor: default; }
+.order-token.right { background: var(--green-dim); border-color: var(--green); color: var(--green); }
+.order-token.wrong { background: var(--red-dim); border-color: var(--red); color: var(--red); text-decoration: line-through; text-decoration-thickness: 2px; }
+.order-line.is-wrong { border-color: var(--red); border-style: solid; }
+#training-section .order-token.right { background: var(--d-green-bg); border-color: var(--d-green); color: var(--d-green-text); }
+#training-section .order-token.wrong { background: var(--d-red-bg); border-color: var(--d-red); color: var(--d-red-text); }
+#training-section .order-line.is-wrong { border-color: var(--d-red); }
 
 /* Под карточкой — только звук и две тихие ссылки на словари. */
 #tr-links { display: flex; gap: 18px; justify-content: center; align-items: center; transition: opacity .2s; }

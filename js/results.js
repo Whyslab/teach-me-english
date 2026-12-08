@@ -51,7 +51,8 @@ export function showResults() {
     $('results-more').textContent = `Ещё урок · ${left}`;
     $('results-done').classList.toggle('btn-primary', !left);
     $('results-done').classList.toggle('btn-ghost', Boolean(left));
-    $('results-title').textContent = t.lesson ? 'Урок пройден' : 'Итоги тренировки';
+    // Вышел по Esc посреди урока — это не «пройден».
+    $('results-title').textContent = !t.lesson ? 'Итоги тренировки' : t.queue.length === 0 ? 'Урок пройден' : 'Урок прерван';
     $('results-modal').dataset.openedAt = String(Date.now());
     openModal('results-modal');
 }

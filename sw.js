@@ -18,8 +18,10 @@ self.addEventListener('install', event => {
         caches.open(CACHE_STATIC)
             // addAll атомарен: один недоступный адрес — и не кешируется ничего.
             // Поэтому здесь только свои файлы; шрифты Google попадают в кеш при первом запросе.
+            // Ошибку не глотаем: если файл не скачался, новая версия не ставится
+            // и остаётся старая с рабочим кешем. Раньше она всё равно включалась
+            // и на activate стирала старый кеш — офлайн приложение не открывалось.
             .then(cache => cache.addAll(STATIC_ASSETS))
-            .catch(err => console.warn('[SW] Some assets failed to cache:', err))
             .then(() => self.skipWaiting())
     );
 });

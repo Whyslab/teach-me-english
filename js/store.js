@@ -321,7 +321,9 @@ export function answersToday() {
 // Серия: дни подряд, когда выполнена цель по ответам. Сегодняшний день
 // засчитывается, когда цель выполнена; пока нет — серия не обрывается.
 export function streakDays(activity = state.activity, goal = state.settings.dailyGoal, now = Date.now()) {
-    const met = (t) => (Number(activity[toDayKey(t)]) || 0) >= goal;
+    // Цель 0 или мусор с сервера давала вечный цикл ниже — минимум 1 ответ.
+    const target = Math.max(1, Number(goal) || 1);
+    const met = (t) => (Number(activity[toDayKey(t)]) || 0) >= target;
     let n = met(now) ? 1 : 0;
     // Шаг по полудням: переход на летнее время не сбивает счёт дней.
     const noon = new Date(now);

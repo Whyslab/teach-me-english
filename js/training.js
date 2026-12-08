@@ -438,7 +438,13 @@ function checkOrder() {
     if (ok) t.queue.shift(); else requeue(t.current);
     renderOrder();
     const fb = $('tr-feedback');
-    fb.textContent = ok ? 'Верно!' : 'Порядок другой — правильно так:';
+    fb.textContent = ok ? 'Верно!' : 'Правильно: ';
+    if (!ok) {
+        const right = document.createElement('span');
+        right.lang = 'nb';
+        right.textContent = w.example;
+        fb.appendChild(right);
+    }
     fb.className = `tr-feedback ${ok ? 'ok' : 'bad'}`;
     speak(w.example);
     show('tr-next-btn', true);
@@ -523,6 +529,13 @@ export function handleTrainingKey(e) {
     if (e.target.matches?.('.tr-keys-btn') && (e.key === 'Enter' || e.code === 'Space')) return false;
     if (e.key === 'Escape') { stopTraining(); return true; }
     if (inInput) return false;
+    // Зажатая клавиша: повторы Enter пролистали бы ответ и на следующем вопросе
+    // засчитали пустой ответ ошибкой (она уходит в расписание), повторы
+    // Backspace/↓ откатили бы десятки ответов. Действует только само нажатие.
+    // Так же цифры и ←/→: на карточке они оценивают, и зажатая клавиша оценила бы
+    // вслепую карточку за карточкой.
+    if (e.repeat && (e.key === 'Enter' || e.key === 'Backspace' || e.key === 'ArrowDown' || e.code === 'Space'
+        || /^[1-9]$/.test(e.key) || e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return true;
 
     const writing = WRITE_MODES.includes(t.mode) && !checksWithoutGrades();
     if ((e.code === 'Space' || e.key === 'Enter') && t.mode === 'cards') { flip(); return true; }
@@ -614,7 +627,7 @@ export const trainingActions = {
 export function initTraining() {
     initSwipe();
     $('tr-input')?.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); checkWritten(); }
+        if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!e.repeat) checkWritten(); }
         // В диктанте Tab — прослушать ещё раз, не уходя из поля ввода.
         if (e.key === 'Tab' && t.mode === 'dictation') { e.preventDefault(); speakCurrent(); }
     });

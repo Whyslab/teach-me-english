@@ -46,6 +46,15 @@ test('GET /sw.js precaches every frontend module and carries a content hash', as
   new Function(res.text.replace(/self\.addEventListener/g, '(()=>{})'));  // синтаксис валиден
 });
 
+test('every file the service worker precaches is actually served', async () => {
+  // Установка SW падает целиком, если хоть один адрес не 200 — тогда новая
+  // версия не встанет, и приложение молча останется старым.
+  const res = await request(app).get('/sw.js').expect(200);
+  const list = JSON.parse(res.text.match(/const STATIC_ASSETS = (\[[\s\S]*?\]);/)[1]);
+  assert.ok(list.length > 10);
+  for (const url of list) await request(app).get(url).expect(200);
+});
+
 test('GET /sw.js version is stable between requests', async () => {
   const a = (await request(app).get('/sw.js')).text.match(/norsk-([0-9a-f]{12})/)[1];
   const b = (await request(app).get('/sw.js')).text.match(/norsk-([0-9a-f]{12})/)[1];
@@ -78,6 +87,32 @@ test('POST /api/words/batch inserts, updates and deletes individual words', asyn
   assert.equal(byId[502].level, 3);
   assert.equal(byId[502].history.length, 1);
   assert.equal(byId[504].gender, 'm');
+});
+
+test('broken JSON and an over-large body answer JSON, not an HTML stack trace', async () => {
+  const bad = await request(app).post('/api/words/batch').set('Content-Type', 'application/json').send('{bad').expect(400);
+  assert.match(bad.headers['content-type'], /application\/json/);
+  assert.doesNotMatch(bad.text, /at JSON\.parse|<pre>/);
+  const big = await request(app).post('/api/words/batch').set('Content-Type', 'application/json')
+    .send(JSON.stringify({ upserts: [{ id: 1, original: 'x', translate: 'y', example: 'a'.repeat(6 * 1024 * 1024) }] })).expect(413);
+  assert.match(big.headers['content-type'], /application\/json/);
+});
+
+test('junk inside a word is cleaned on write and does not break /api/today', async () => {
+  await request(app).post('/api/words/batch').send({
+    upserts: [{ id: 601, original: 'sol', translate: 'солнце', example: { a: 1 }, history: [null, 5, { ts: 1000, q: 2 }] }],
+  }).expect(200);
+  const w = (await request(app).get('/api/words').expect(200)).body.find(x => x.id === 601);
+  assert.equal(w.example, '', 'an object is not stored as "[object Object]"');
+  assert.deepStrictEqual(w.history.map(h => h.ts), [1000]);
+  const today = await request(app).get('/api/today').expect(200);
+  assert.equal(typeof today.body.due, 'number');
+  // Строка, записанная мусором до чистки на записи, тоже не ломает чтение.
+  await new Promise((ok, fail) => db.run(`UPDATE words SET history = '[null, 7, {"ts": 5, "q": 1}]' WHERE id = 601`, e => e ? fail(e) : ok()));
+  const old = (await request(app).get('/api/words').expect(200)).body.find(x => x.id === 601);
+  assert.deepStrictEqual(old.history.map(h => h.ts), [5]);
+  await request(app).get('/api/today').expect(200);
+  await request(app).post('/api/words/batch').send({ deletes: [601] }).expect(200);
 });
 
 test('POST /api/words/batch is idempotent', async () => {

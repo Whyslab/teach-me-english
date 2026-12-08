@@ -139,11 +139,17 @@ function settle(ok, rightIndex, chosenIndex) {
     if (!ok && buttons[chosenIndex]) buttons[chosenIndex].classList.add('wrong');
     if (ok) g.score++;
     else g.mistakes++;
+    // «Правда/ложь»: ошибся на чужом переводе — показать свой, иначе не на чем учиться.
+    const truthFix = !ok && g.q.kind === 'truth' && !g.q.truth;
+    if (truthFix) {
+        const shown = $('game-stage').querySelector('.truth-shown');
+        if (shown) shown.innerHTML = `<s>${escapeHtml(g.q.shown)}</s> → <b class="truth-right">${escapeHtml(g.q.word.translate)}</b>`;
+    }
     if (!ok && g.game === 'streak') {
         g.next = setTimeout(finish, 1100);
         return;
     }
-    g.next = setTimeout(nextQuestion, ok ? 250 : 900);
+    g.next = setTimeout(nextQuestion, ok ? 250 : truthFix ? 1600 : 900);
     tick();
 }
 
@@ -239,6 +245,8 @@ function finish() {
     const counts = g.game !== 'pairs' || g.rounds === PAIRS_ROUNDS;
     const records = state.settings.records || {};
     const record = counts && isRecord(g.game, value, records);
+    // Первая игра сохраняет рекорд, но праздновать нечего: бить было некого.
+    const beaten = record && records[g.game] > 0;
     if (record) {
         state.settings.records = { ...records, [g.game]: value };
         saveSettings();
@@ -247,10 +255,10 @@ function finish() {
     $('game-timer').textContent = '';
     $('game-stage').innerHTML = `
         <div class="game-over">
-            <div class="game-emoji">${record ? '🏆' : g.mistakes === 0 ? '🎉' : '💪'}</div>
+            <div class="game-emoji">${beaten ? '🏆' : g.mistakes === 0 ? '🎉' : '💪'}</div>
             <div class="game-value">${escapeHtml(formatGameValue(g.game, value))}</div>
             <div class="prompt-sub">${escapeHtml(resultLine(value))}</div>
-            <div class="game-record">${record ? 'Новый рекорд!' : best ? `Рекорд: ${escapeHtml(formatGameValue(g.game, best))}` : ''}</div>
+            <div class="game-record">${beaten ? 'Новый рекорд!' : best ? `Рекорд: ${escapeHtml(formatGameValue(g.game, best))}` : ''}</div>
             ${!counts ? '<div class="prompt-sub">Для рекорда нужно 15 знакомых слов — сейчас меньше.</div>' : ''}
             <div class="game-actions">
                 <button class="btn btn-primary btn-lg" data-action="game-again">Ещё раз ⏎</button>
@@ -259,7 +267,7 @@ function finish() {
         </div>`;
     $('game-hint').textContent = 'Enter — ещё раз · Esc — выйти';
     saveWords();
-    if (record) playSound('correct');
+    if (beaten) playSound('correct');
 }
 
 function resultLine(value) {

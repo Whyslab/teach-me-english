@@ -161,7 +161,12 @@ export function normalizeWord(word) {
         sm2EF: Number(word.sm2EF) || 2.5,
         sm2Interval: Number(word.sm2Interval) || 1,
         sm2Reps: Number(word.sm2Reps) || 0,
-        history: Array.isArray(word.history) ? word.history.slice(-30) : [],
+        // Из бэкапа или с сервера может прийти что угодно, а история идёт в
+        // разметку (stats.js): q и ef — только числа.
+        history: Array.isArray(word.history)
+            ? word.history.filter(h => h && typeof h === 'object' && Number.isFinite(Number(h.ts))).slice(-30)
+                .map(h => ({ ...h, ts: Number(h.ts), q: Math.min(3, Math.max(0, Math.trunc(Number(h.q)) || 0)), ef: Number(h.ef) || 2.5 }))
+            : [],
         addedAt: Number(word.addedAt) || 0,
         pos,
         gender: pos === 'noun' && GENDERS[word.gender] ? word.gender : '',

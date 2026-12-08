@@ -67,16 +67,23 @@ export function orderQueue() {
 
 export function renderOrder() {
     const q = t.current;
+    const checked = t.checked !== null;
+    const wrong = t.checked === 'wrong';
+    // После ошибки в строке — ответ ученика: слово на своём месте зелёное,
+    // не на своём — красное и зачёркнутое (не только цветом). Правильное
+    // предложение — в нижней панели после «Правильно:».
+    const mark = (tok, pos) => !wrong ? ''
+        : String(tok).toLowerCase() === String(q.answer[pos]).toLowerCase() ? ' right' : ' wrong';
     const picked = q.picked.map((idx, pos) =>
-        `<button class="order-token placed" data-action="tr-unpick" data-index="${pos}" lang="nb">${escapeHtml(q.pool[idx])}</button>`).join('');
+        `<button class="order-token placed${mark(q.pool[idx], pos)}" data-action="tr-unpick" data-index="${pos}" lang="nb"${checked ? ' disabled' : ''}>${escapeHtml(q.pool[idx])}</button>`).join('');
     const rest = q.pool.map((tok, idx) => q.picked.includes(idx) ? '' :
         `<button class="order-token" data-action="tr-pick" data-index="${idx}" lang="nb"><span class="opt-key">${idx + 1}</span>${escapeHtml(tok)}</button>`).join('');
     $('tr-prompt').innerHTML = `
-        <div class="prompt-label">Собери предложение</div>
         ${q.word.exampleTranslate ? `<div class="prompt-sub">${escapeHtml(q.word.exampleTranslate)}</div>` : ''}
-        <div class="order-line" aria-live="polite">${picked || '<span class="order-empty">нажимай слова по порядку</span>'}</div>
+        ${wrong ? '<div class="order-caption">Твой ответ</div>' : ''}
+        <div class="order-line${wrong ? ' is-wrong' : ''}" aria-live="polite">${picked || '<span class="order-empty">нажимай слова по порядку</span>'}</div>
         <div class="order-pool">${rest}</div>
-        ${t.checked !== null ? `<div class="prompt-sentence order-answer" lang="nb">${escapeHtml(q.word.example)}</div>` : ''}`;
+        ${t.checked === 'correct' ? `<div class="prompt-sentence order-answer" lang="nb">${escapeHtml(q.word.example)}</div>` : ''}`;
 }
 
 export function pickToken(idx) {

@@ -515,9 +515,11 @@ window.addEventListener('pagehide', () => {
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', async () => {
     if (document.hidden) { hiddenAt = Date.now(); return; }
-    if (!state.loaded || isTraining() || Date.now() - hiddenAt < 60_000) return;
-    // Пока ждём сервер, могла начаться тренировка — тогда её слова не трогаем.
-    if (await refreshFromServer(isTraining)) {
+    const busy = () => isTraining() || isGame();
+    if (!state.loaded || busy() || Date.now() - hiddenAt < 60_000) return;
+    // Пока ждём сервер, могла начаться тренировка или игра — тогда их слова не
+    // трогаем: ответы ушли бы в старые объекты и пропали.
+    if (await refreshFromServer(busy)) {
         applyTheme();
         renderAll();
     }

@@ -233,6 +233,8 @@ test('streakDays counts days in a row with the goal met, today only once met', a
     assert.equal(streakDays({ [day(0)]: 10, [day(1)]: 10, [day(2)]: 12 }, 10, now), 3);
     assert.equal(streakDays({ [day(0)]: 15, [day(2)]: 12 }, 10, now), 1, 'a missed day breaks it');
     assert.equal(streakDays({}, 10, now), 0);
+    // Цель 0 (мусор с сервера) раньше давала вечный цикл.
+    assert.equal(streakDays({ [day(0)]: 1 }, 0, now), 1);
 });
 
 test('introducedToday counts words whose first answer is today', async () => {
@@ -271,6 +273,14 @@ test('sm2 keeps at most 30 history entries', async () => {
     const w = {};
     for (let i = 0; i < 40; i++) sm2(w, 2, i * DAY);
     assert.equal(w.history.length, 30);
+});
+
+test('normalizeWord keeps only numbers in the answer history (it goes into markup)', async () => {
+    const { normalizeWord } = await load('srs.js');
+    const w = normalizeWord({ original: 'a', translate: 'b', history: [
+        null, 5, { q: 2 }, { ts: 10, q: '<img src=x onerror=alert(1)>', ef: 'x' }, { ts: 20, q: 2, ef: 2.36, e: 1 }, { ts: 30, q: 9 },
+    ] });
+    assert.deepStrictEqual(w.history, [{ ts: 10, q: 0, ef: 2.5 }, { ts: 20, q: 2, ef: 2.36, e: 1 }, { ts: 30, q: 3, ef: 2.5 }]);
 });
 
 test('normalizeWord drops legacy photo/video fields and invalid grammar', async () => {

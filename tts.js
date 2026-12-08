@@ -128,6 +128,8 @@ function startWorker(c) {
 
     worker.key = key;
     const proc = spawn(c.worker.cmd, c.worker.args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    // Процесс умер до чтения — запись даёт EPIPE; без обработчика это роняет весь сервер.
+    proc.stdin.on('error', () => {});
     worker.proc = proc;
     let stderr = '';
     proc.stderr.on('data', d => { stderr = (stderr + d).slice(-2000); });
@@ -198,6 +200,7 @@ function synthesizeWithCli(c, text, lengthScale, out) {
         let stderr = '';
         const timer = setTimeout(() => child.kill('SIGKILL'), SYNTH_TIMEOUT_MS);
         child.stderr.on('data', d => { stderr = (stderr + d).slice(-2000); });
+        child.stdin.on('error', () => {});   // EPIPE, если piper упал сразу; ошибку скажет код выхода
         child.on('error', (err) => { clearTimeout(timer); reject(err); });
         child.on('close', (code) => {
             clearTimeout(timer);

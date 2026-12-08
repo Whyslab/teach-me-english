@@ -71,6 +71,27 @@ test('practice is available even when nothing is due', async () => {
     await context.close();
 });
 
+test('a held Enter checks the answer once and does not skip to the next word', async () => {
+    const { page, context, errors } = await openApp(browser, server);
+    await page.click('[data-action="start-write"]');
+    await page.waitForSelector('#tr-input:not([disabled])');
+    const first = await page.textContent('#card-front');
+    assert.ok(first.trim(), 'the question is on the card');
+    await page.fill('#tr-input', 'zzz');
+    await page.keyboard.down('Enter');           // проверка
+    await page.waitForTimeout(80);
+    await page.keyboard.down('Enter');           // повтор зажатой клавиши (repeat)
+    await page.keyboard.down('Enter');
+    await page.waitForTimeout(150);
+    await page.keyboard.up('Enter');
+    assert.match(await page.textContent('#tr-feedback'), /Правильно/, 'the answer stays on screen');
+    assert.ok(await page.isDisabled('#tr-input'), 'still the checked word, not the next one');
+    assert.equal(await page.textContent('#card-front'), first);
+    assert.deepStrictEqual(errors, []);
+    await page.keyboard.press('Escape');
+    await context.close();
+});
+
 test('dictation plays the word first and checks the Norwegian spelling', async () => {
     const { page, context, errors } = await openApp(browser, server);
     await page.click('[data-action="start-dictation"]');
@@ -266,6 +287,7 @@ test('a lesson: a new word is introduced, then asked; the answer moves the sched
 
     await page.keyboard.press('Escape');
     assert.ok(await page.isVisible('#results-modal.open'));
+    assert.equal(await page.textContent('#results-title'), 'Урок прерван', 'a lesson left by Esc is not «пройден»');
     assert.ok(await page.isVisible('#results-more'), '«Ещё урок» while words wait');
     await page.waitForTimeout(700);
     await page.keyboard.press('Enter');
@@ -317,6 +339,7 @@ test('sentence order: picking the words in the right order is correct, a wrong o
         await page.click(`.order-pool [data-index="${i}"]`);
     }
     assert.match(await page.textContent('#tr-feedback'), /Верно/);
+    assert.ok(await page.isVisible('.order-answer'), 'the sentence is shown after a right answer');
     await page.keyboard.press('Enter');
     // Неправильно: правильный порядок, но два первых разных слова переставлены.
     ({ example, pool } = await answerFor());
@@ -330,8 +353,16 @@ test('sentence order: picking the words in the right order is correct, a wrong o
         taken.add(i);
         await page.click(`.order-pool [data-index="${i}"]`);
     }
-    assert.match(await page.textContent('#tr-feedback'), /Порядок другой/);
-    assert.ok(await page.isVisible('.order-answer'), 'the right sentence is shown after the check');
+    // Правильное предложение — в панели после «Правильно:», а в карточке —
+    // ответ ученика с подписью: переставленные слова красные, остальные зелёные.
+    assert.equal((await page.textContent('#tr-feedback')).trim(), `Правильно: ${example}`);
+    assert.equal(await page.getAttribute('#tr-feedback [lang="nb"]', 'lang'), 'nb');
+    assert.equal(await page.textContent('.order-caption'), 'Твой ответ');
+    assert.equal(await page.isVisible('.order-answer'), false, 'the card does not repeat the right sentence');
+    const marks = await page.$$eval('.order-line .order-token', els => els.map(e => e.classList.contains('wrong') ? 'x' : e.classList.contains('right') ? 'v' : '?'));
+    const expectMarks = wrong.map((tok, i) => tok.toLowerCase() === right[i].toLowerCase() ? 'v' : 'x');
+    assert.deepStrictEqual(marks, expectMarks);
+    assert.equal(marks[0], 'x');
     assert.deepStrictEqual(errors, []);
     await page.keyboard.press('Escape');
     await context.close();
@@ -537,11 +568,39 @@ test('games: pairs, a streak record, and answers moving the schedule as easy one
         await page.waitForTimeout(400);
         await answerOnce(false);
         await page.waitForSelector('.game-over');
-        assert.match(await page.textContent('.game-record'), /Новый рекорд/);
+        // Первая игра сохраняет рекорд, но «Новый рекорд!» не празднует: бить было некого.
+        assert.match(await page.textContent('.game-record'), /^Рекорд: 1$/);
         const records = await page.evaluate(() => JSON.parse(localStorage.getItem('settings')).records);
         assert.equal(records.streak, 1);
+        // Вторая игра: два верных — это уже побитый рекорд. Enter на итогах
+        // срабатывает не раньше 0,6 с — защита от случайного нажатия.
+        await page.waitForTimeout(700);
+        await page.keyboard.press('Enter');
+        await page.waitForSelector('.game-over', { state: 'detached' });
+        await answerOnce(true);
+        await page.waitForTimeout(400);
+        await answerOnce(true);
+        await page.waitForTimeout(400);
+        await answerOnce(false);
+        await page.waitForSelector('.game-over');
+        assert.match(await page.textContent('.game-record'), /Новый рекорд/);
         await page.keyboard.press('Escape');
-        assert.match(await page.textContent('#rec-streak'), /рекорд 1/);
+        assert.match(await page.textContent('#rec-streak'), /рекорд 2/);
+
+        // Правда/ложь: ошибка на чужом переводе показывает свой.
+        await page.click('[data-action="start-game"][data-game="truth"]');
+        let fixed = null;
+        for (let k = 0; k < 30 && !fixed; k++) {
+            await page.waitForSelector('.truth-shown');
+            const word = await page.textContent('#game-stage .prompt-main');
+            const shown = (await page.textContent('.truth-shown')).replace('= ', '');
+            if (ruOf[word] === shown) { await page.keyboard.press('ArrowRight'); await page.waitForTimeout(350); continue; }
+            await page.keyboard.press('ArrowRight');   // «верно» на неверную пару — ошибка
+            fixed = { word, right: await page.textContent('.truth-shown .truth-right') };
+        }
+        assert.ok(fixed, 'a false pair came up');
+        assert.equal(fixed.right, ruOf[fixed.word]);
+        await page.keyboard.press('Escape');
         assert.deepStrictEqual(errors, []);
     } finally {
         await context.close();
