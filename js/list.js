@@ -4,7 +4,7 @@ import { selectSession, isNew, isHard, normalizeWord } from './srs.js';
 import { escapeHtml, escapeAttr, highlightMatch, plural } from './util.js';
 import { GENDERS, POS, displayWord, formsHtml, lookupUrls } from './norsk.js';
 import { $, showToast, showConfirm, openModal, closeModal, speak } from './ui.js';
-import { LESSON_BUDGET, LESSON_MAX } from './lesson.js';
+import { lessonSize } from './lesson.js';
 import { fillWordForm, readWordForm, syncGrammarVisibility } from './wordform.js';
 
 const PAGE = 100;
@@ -258,16 +258,16 @@ export function sessionPreview() {
     });
 }
 
-// «Урок ≈ 4 мин · 8 слов · ждут 23»: урок берёт до LESSON_BUDGET слов,
-// задание ≈ 15 с, у нового слова два задания (знакомство и вопрос).
-function lessonLine(reviews, fresh) {
-    const total = reviews + fresh;
-    const inLesson = Math.min(total, LESSON_BUDGET);
-    const newShare = total ? fresh / total : 0;
-    const tasks = Math.min(LESSON_MAX, Math.round(inLesson * (1 + newShare) + inLesson * 0.5));
+// «Урок ≈ 4 мин · 8 слов · ждут 23»: слова и задания считает lessonSize
+// (тем же бюджетом, что урок), задание ≈ 15 с. Сверх дневного лимита новых —
+// отдельно: «ещё N новых — завтра».
+export function lessonLine(reviews, fresh, overLimit = 0) {
+    const total = reviews.length + fresh.length;
+    const { words, tasks } = lessonSize([...reviews, ...fresh]);
     const mins = Math.max(1, Math.round(tasks * 15 / 60));
-    const parts = [`Урок ≈ ${mins} мин`, `${inLesson} ${plural(inLesson, ['слово', 'слова', 'слов'])}`];
-    if (total > inLesson) parts.push(`ждут ${total}`);
+    const parts = [`Урок ≈ ${mins} мин`, `${words} ${plural(words, ['слово', 'слова', 'слов'])}`];
+    if (total > words) parts.push(`ждут ${total}`);
+    if (overLimit > 0) parts.push(`ещё ${overLimit} ${plural(overLimit, ['новое', 'новых', 'новых'])} — завтра`);
     return parts.join(' · ');
 }
 
@@ -300,7 +300,7 @@ function renderStartButton() {
     if (hint) {
         hint.textContent = !state.words.length ? 'Добавь слова — и начнём.'
             : paused && waiting ? `Новые на паузе: к повторению ${state.settings.pauseNewAt} и больше — сначала разбери долг.`
-            : total > 0 ? lessonLine(reviews.length, fresh.length)
+            : total > 0 ? lessonLine(reviews, fresh, paused ? 0 : waiting - fresh.length)
             : waiting ? `Новые слова откроются завтра (лимит ${state.settings.newPerDay} в день). А пока — игры ниже.`
             : 'Всё повторено. Сыграй в игру ниже или добавь слова.';
     }

@@ -241,7 +241,7 @@ main { max-width: 1120px; margin: 0 auto; padding: 28px 24px 64px; }
 .mode-tile small { font-size: 12px; color: var(--text-3); }
 /* На широком экране значок игры слева от текста — ряд ниже и виден без
    прокрутки в окне 603 px. На телефоне — как было (столбиком). */
-@media (min-width: 721px) {
+@media (min-width: 901px) {
     .games-box .mode-tile { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; align-items: center; }
     .games-box .mode-tile .mode-ic { grid-row: span 2; }
     .games-box .mode-tile b { margin-top: 0; }
@@ -476,7 +476,7 @@ main { max-width: 1120px; margin: 0 auto; padding: 28px 24px 64px; }
 #card-forms, .forms-labelled { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 18px; }
 .form-item { display: inline-flex; flex-direction: column; align-items: center; line-height: 1.25; }
 .form-item b { font-weight: 700; color: var(--accent-2); }
-.form-item small { font-size: .72rem; font-weight: 600; color: var(--text-3); }
+.form-item small { font-size: .72rem; font-weight: 600; color: var(--text-2); }
 #card-example-block { font-size: 15px; display: flex; flex-direction: column; gap: 2px; max-width: 100%; }
 #card-example { color: var(--text-2); }
 .example-row { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
@@ -762,11 +762,12 @@ details.more > :not(summary) + :not(summary) { margin-top: 10px; }
 .results-hard-item > span:first-child { font-weight: 600; }
 .results-hard-cnt { margin-left: auto; color: var(--red); font-weight: 700; font-size: 12px; }
 /* Итоги влезают в окно 1266×603 без прокрутки: шесть цифр одной строкой. */
-@media (min-width: 560px) {
+@media (min-width: 721px) {
+    #results-modal .modal-inner { max-width: 560px; }
     #results-emoji { font-size: 2.2rem; }
-    .results-grid { grid-template-columns: repeat(6, 1fr); gap: 6px; }
-    .result-card { padding: 10px 4px; }
-    .rc-value { font-size: 19px; }
+    .results-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+    .result-card { padding: 10px 4px; min-width: 0; }
+    .rc-value { font-size: 18px; white-space: nowrap; }
     .results-hard-item { padding: 4px 0; }
 }
 
@@ -996,7 +997,8 @@ details.more > :not(summary) + :not(summary) { margin-top: 10px; }
 #training-section:is([data-mode="write-no-ru"], [data-mode="write-ru-no"], [data-mode="dictation"]) .flashcard.is-flipped :is(#card-back-text, #card-hint) { display: none; }
 #training-section:is([data-mode="write-no-ru"], [data-mode="write-ru-no"], [data-mode="dictation"]) .flashcard.is-flipped .flashcard-back { margin-top: 14px; }
 #training-section:is([data-mode="write-no-ru"], [data-mode="write-ru-no"], [data-mode="dictation"]) #card-front { font-size: clamp(2rem, 1.4rem + 2.4vw, 2.75rem); font-weight: 800; text-decoration: underline dashed var(--d-line); text-decoration-thickness: 3px; text-underline-offset: 12px; }
-#training-section:is([data-mode="write-no-ru"], [data-mode="write-ru-no"], [data-mode="dictation"]) .example-row { justify-content: flex-start; }
+#training-section:is([data-mode="write-no-ru"], [data-mode="write-ru-no"], [data-mode="dictation"]) :is(.example-row, #card-forms) { justify-content: flex-start; }
+#training-section:is([data-mode="write-no-ru"], [data-mode="write-ru-no"], [data-mode="dictation"]) .flashcard.is-flipped .flashcard-back:not(:has(#card-forms:not([hidden]), #card-example-block:not([hidden]))) { display: none; }
 #training-section:is([data-mode="write-no-ru"], [data-mode="write-ru-no"], [data-mode="dictation"]) #card-hint { position: static; }
 /* Карточка (режим «Карточки», знакомство, предложения) — объёмная рамка. */
 #training-section .flashcard-front, #training-section .flashcard-back,
@@ -1147,7 +1149,7 @@ body { font-weight: 600; }
 .pair-tile { border: 2px solid var(--d-line, var(--border)); border-bottom-width: 4px; box-shadow: none; border-radius: 16px; background: transparent; font-weight: 700; }
 .pair-tile.selected, .pair-tile.selected:hover:not(:disabled) { border-color: var(--d-blue, var(--accent)); background: rgb(28 176 246 / 0.12); box-shadow: none; }
 .pair-tile:active:not(:disabled) { translate: 0 2px; border-bottom-width: 2px; }
-#game-section .pair-tile { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 6px 12px; text-align: start; }
+#game-section .pair-tile { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 6px 12px; text-align: start; min-width: 0; overflow-wrap: anywhere; }
 #game-section .pair-tile .opt-key { width: 28px; height: 28px; }
 
 /* Верный вариант чуть «подпрыгивает», итоги урока выезжают — мягко и только без «уменьшить движение». */

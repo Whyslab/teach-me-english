@@ -3,7 +3,7 @@
 // состояние — в session.js.
 import { state, saveWords, saveSettings, introducedToday } from './store.js';
 import { sm2, selectSession, practiceQueue, isHard } from './srs.js';
-import { displayWord, checkAnswer, grammarHint, GENDERS } from './norsk.js';
+import { displayWord, checkAnswer, normalizeAnswer, grammarHint, GENDERS } from './norsk.js';
 import { $, showToast, playSound, speak, stopSpeech, prefetchSpeech } from './ui.js';
 import {
     t, word, show, requeue, tally, snapshot, restore, checksWithoutGrades, scheduled,
@@ -306,13 +306,15 @@ export function checkWritten() {
     t.checked = checkAnswer(input.value, expected, { norwegian: toNorwegian, typos: !DRILL_MODES.includes(t.mode) });
     input.disabled = true;
 
-    const shown = DRILL_MODES.includes(t.mode) ? expected : toNorwegian ? displayWord(w) : expected;
+    // В диктанте слово было только на слух — к ответу добавляется перевод.
+    const shown = (DRILL_MODES.includes(t.mode) ? expected : toNorwegian ? displayWord(w) : expected)
+        + (t.mode === 'dictation' && w.translate ? ` — ${w.translate}` : '');
     const fb = $('tr-feedback');
     if (t.checked === 'correct') {
         // Карточка ответ больше не показывает: если написал другой вариант
         // (одно из значений, без артикля), основной — здесь.
-        const same = input.value.trim().toLowerCase() === String(shown).trim().toLowerCase();
-        fb.textContent = same ? 'Верно!' : `Верно: ${shown}`;
+        const same = normalizeAnswer(input.value) === normalizeAnswer(toNorwegian ? displayWord(w) : expected);
+        fb.textContent = same && t.mode !== 'dictation' ? 'Верно!' : `Верно: ${shown}`;
         fb.className = 'tr-feedback ok';
     } else if (t.checked === 'letters') {
         fb.textContent = `Почти — проверь æ ø å: ${shown}`;

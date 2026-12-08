@@ -743,6 +743,25 @@ test('a lesson stays within its budget and never starts empty', async () => {
     assert.equal(buildLesson(many.slice(0, 1), many, { budget: 1 }).words, 1, 'at least one word even over budget');
 });
 
+test('lessonSize counts the same words as buildLesson, tasks within LESSON_MAX', async () => {
+    const { buildLesson, lessonSize, LESSON_MAX } = await load('lesson.js');
+    const studied = (id) => fresh(id, { sm2Reps: 2, history: [{ q: 2 }, { q: 2 }] });
+    const cases = [
+        [fresh(1)],
+        Array.from({ length: 8 }, (_, i) => fresh(i + 1)),
+        Array.from({ length: 8 }, (_, i) => studied(i + 1)),
+        [studied(1), fresh(2), studied(3), fresh(4), fresh(5), studied(6)],
+        Array.from({ length: 300 }, (_, i) => (i % 3 ? studied(i + 1) : fresh(i + 1))),
+    ];
+    for (const words of cases) {
+        const size = lessonSize(words);
+        assert.equal(size.words, buildLesson(words, words).words, `${words.length} words`);
+        assert.ok(size.tasks >= size.words && size.tasks <= LESSON_MAX);
+    }
+    assert.equal(lessonSize(Array.from({ length: 8 }, (_, i) => fresh(i + 1))).words, 4, 'eight new words → four in a lesson');
+    assert.deepStrictEqual(lessonSize([]), { words: 0, tasks: 0 });
+});
+
 test('a lesson avoids the same task twice in a row when it can', async () => {
     const { spreadModes } = await load('lesson.js');
     const w = (id) => fresh(id);

@@ -319,6 +319,11 @@ test('listening: a sentence plays, the translation is chosen, then the sentence 
     const before = (await page.evaluate(() => window.__played)).length;
     await page.keyboard.press('Space');
     await page.waitForFunction((n) => window.__played.length > n, before);
+    // Фокус на варианте (Tab): Пробел только повторяет, ответ не выбирается.
+    await page.focus('#tr-options .quiz-option');
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(150);
+    assert.equal(await page.textContent('#tr-feedback'), '', 'Space on a focused option does not answer');
     const right = await page.evaluate((s) => JSON.parse(localStorage.getItem('myWords')).find(w => w.example === s).exampleTranslate, heard);
     const options = await page.$$eval('#tr-options .quiz-option', bs => bs.map(b => b.textContent.slice(1)));
     await page.keyboard.press(String(options.indexOf(right) + 1));

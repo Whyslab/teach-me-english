@@ -121,6 +121,23 @@ export function buildLesson(sessionWords, allWords, { random = Math.random, budg
     return { items: spreadModes(items), words: count };
 }
 
+// Сколько слов и заданий войдёт в урок — тем же счётом бюджета, что в
+// buildLesson (новое слово — 2 очка), без самих заданий. Для строки «Урок ≈ …».
+// Задания: у повторения одно основное, у нового — знакомство и вопрос;
+// закрепление примерно после каждого второго верного ответа.
+export function lessonSize(sessionWords, { budget = LESSON_BUDGET } = {}) {
+    let used = 0, words = 0, tasks = 0;
+    for (const w of sessionWords) {
+        const cost = isNew(w) ? 2 : 1;
+        if (used + cost > budget && words > 0) break;
+        used += cost;
+        words++;
+        tasks += isNew(w) ? 2 : 1;
+    }
+    tasks = Math.min(LESSON_MAX, tasks + Math.ceil(words / 2));
+    return { words, tasks };
+}
+
 // Два одинаковых задания подряд скучно — разводим. Каждый раз берётся
 // первое оставшееся задание другого режима (порядок в целом сохраняется:
 // повторения раньше новых). Задание нового слова — только после его знакомства.
