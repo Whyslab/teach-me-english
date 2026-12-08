@@ -1197,3 +1197,5 @@ body { font-weight: 600; }
     background: var(--bg-2); border: 1px solid var(--border-hi); border-radius: var(--r-md); padding: 10px 12px; margin-top: 10px; }
 .rd-panel .btn { margin-left: auto; }
 .rd-tag { font-size: 12px; color: var(--green); font-weight: 700; }
+/* Пальцем по слову в тексте: область нажатия выше строки (строки не раздвигает). */
+@media (pointer: coarse) { .rd-w { padding: 5px 2px; } }

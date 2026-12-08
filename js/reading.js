@@ -9,7 +9,7 @@ import { dedupeKey } from './format.js';
 import { escapeHtml } from './util.js';
 import { focusWords, ownWord, readingHtml } from './reading-core.js';
 import { $, openModal, showToast, speak } from './ui.js';
-import { knownWords } from './coach.js';
+import { knownWords, post } from './coach.js';
 
 const MIN_KNOWN = 10;
 let text = null;          // { title, text, translation, focus }
@@ -31,11 +31,16 @@ function render() {
     $('rd-translate-btn').textContent = 'Перевод текста';
 }
 
-export async function openReading() {
+// fresh — «Другой текст»; просто открыть окно — прошлый текст, если он есть
+// (лишний раз не звать ИИ: лимит запросов общий).
+export async function openReading({ fresh = false } = {}) {
     const known = knownWords();
+    lookup++;            // перевод слова из прошлого текста больше не всплывёт
+    found = null;
     $('rd-panel').hidden = true;
     $('rd-translate-btn').hidden = true;
     openModal('reading-modal');
+    if (text && !fresh) { render(); return; }
     if (known.length < MIN_KNOWN) {
         $('rd-title').textContent = 'Чтение';
         setBody(`<div class="rd-note">Для текста нужно хотя бы ${MIN_KNOWN} слов, которые ты уже вспоминал. Пока их ${known.length} — пройди пару уроков.</div>`);
@@ -45,15 +50,7 @@ export async function openReading() {
     $('rd-title').textContent = 'Чтение';
     setBody('<div class="rd-note">Пишу текст из твоих слов… до минуты</div>');
     try {
-        const res = await fetch('/api/reading', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ known, focus: focusWords(state.words) }),
-            signal: AbortSignal.timeout(70000),
-        });
-        if (res.status === 503) throw new Error('ИИ сейчас недоступен');
-        if (!res.ok) throw new Error(`сервер ответил ${res.status}`);
-        const data = await res.json();
+        const data = await post('/api/reading', { known, focus: focusWords(state.words) }, 70000);
         if (my !== request) return;
         text = data;
         render();
@@ -63,8 +60,10 @@ export async function openReading() {
     }
 }
 
-function panel(html) {
+// busy — промежуточное «ищу перевод…»: живая область его не зачитывает.
+function panel(html, { busy = false } = {}) {
     const el = $('rd-panel');
+    el.setAttribute('aria-busy', String(busy));
     el.innerHTML = html;
     el.hidden = false;
 }
@@ -82,7 +81,7 @@ async function showWord(el) {
             <span class="rd-tag">в словаре</span>`);
         return;
     }
-    panel(`<b lang="nb">${escapeHtml(token)}</b> — <span class="muted">ищу перевод…</span>`);
+    panel(`<b lang="nb">${escapeHtml(token)}</b> — <span class="muted">ищу перевод…</span>`, { busy: true });
     try {
         const res = await fetch('/api/word/suggest', {
             method: 'POST',
@@ -122,7 +121,7 @@ function addFound() {
 
 export const readingActions = {
     'start-reading'() { openReading(); },
-    'reading-new'() { openReading(); },
+    'reading-new'() { openReading({ fresh: true }); },
     'reading-word'(el) { showWord(el); },
     'reading-add'() { addFound(); },
     'reading-translate'() {

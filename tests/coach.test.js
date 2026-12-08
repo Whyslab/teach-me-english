@@ -54,6 +54,16 @@ test('a reading text must cover at least half of the words to review and be of s
     assert.deepStrictEqual(r.focus, ['en katt', 'ei bok'], 'which review words made it into the text');
 });
 
+test('reading: review words count in their irregular forms; a literal \\n splits paragraphs', async () => {
+    const text = 'Han gikk til skolen i går. Han liker bøker. '.repeat(4);
+    models({ title: 'T', text: text + '\\nDet er fint.', translation: 'Он ходил.\\nХорошо.' });
+    const r = await coach.reading(Array.from({ length: 12 }, (_, i) => `ord${i}`),
+        [{ original: 'å gå', forms: ['går', 'gikk', 'gått'] }, { original: 'ei bok', forms: ['boka', 'bøker'] }, 'et øye']);
+    assert.deepStrictEqual(r.focus, ['å gå', 'ei bok']);
+    assert.ok(r.text.includes('\nDet er fint.') && !r.text.includes('\\n'), JSON.stringify(r.text.slice(-20)));
+    assert.ok(r.translation.includes('\nХорошо.'));
+});
+
 test('containsWord: short words only exactly, irregular forms via the known forms', () => {
     assert.ok(!coach.containsWord('Jeg har ikke tid.', 'i'), '«i» is not found in «ikke»');
     assert.ok(coach.containsWord('Vi bor i Oslo.', 'i'));

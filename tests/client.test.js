@@ -883,7 +883,17 @@ test('reading: own words are found by form, focus starts with leeches, the text 
     assert.equal(ownWord('huset', more)?.id, 8);
     assert.equal(ownWord('huske', more), null, 'not every word that starts the same');
     assert.equal(ownWord('byer', more), null, 'two-letter stems only by their forms');
-    assert.deepStrictEqual(focusWords(words, 2), ['å spise', 'ei bok'], 'the leech first, new words never');
+    assert.deepStrictEqual(focusWords(words, 2).map(f => f.original), ['å spise', 'ei bok'], 'the leech first, new words never');
+    assert.deepStrictEqual(focusWords(words, 2)[1].forms, ['boka', 'bøker'], 'forms go along');
+    // Перфект «har gått» узнаётся как «gått»; окончание — по части речи: «fart» ≠ «en far».
+    const verbs = [fresh(30, { original: 'å gå', translate: 'идти', pos: 'verb', forms: { present: 'går', past: 'gikk', perfect: 'har gått' } }),
+        fresh(31, { original: 'en far', translate: 'отец', pos: 'noun', gender: 'm' }), fresh(32, { original: 'stor', translate: 'большой', pos: 'adj' })];
+    assert.equal(ownWord('gått', verbs)?.id, 30);
+    assert.equal(ownWord('gikk', verbs)?.id, 30);
+    assert.equal(ownWord('har', verbs), null, '«har» alone is not «gå»');
+    assert.equal(ownWord('fart', verbs), null, 'a noun takes noun endings only');
+    assert.equal(ownWord('faren', verbs)?.id, 31);
+    assert.equal(ownWord('stort', verbs)?.id, 32);
     const html = readingHtml('Boka <img src=x>\nVi spiser.', words);
     assert.ok(!html.includes('<img'), html);
     assert.match(html, /class="rd-w rd-own" data-action="reading-word" data-t="Boka"/);

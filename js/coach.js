@@ -7,7 +7,7 @@ import { state, saveWords } from './store.js';
 import { isNew } from './srs.js';
 import { displayWord } from './norsk.js';
 
-async function post(url, body, timeoutMs = 60000) {
+export async function post(url, body, timeoutMs = 60000) {
     const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

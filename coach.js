@@ -72,20 +72,28 @@ async function example(w, known) {
 // хотя бы половина из них должна попасть в текст.
 async function reading(known, focus) {
     const clean = (a, n) => (Array.isArray(a) ? a : []).map(k => str(k, 60)).filter(Boolean).slice(0, n);
-    const knownList = clean(known, 300), focusList = clean(focus, 8);
-    const content = READING_PROMPT + `Знает: ${JSON.stringify(knownList)}\nПовторить: ${JSON.stringify(focusList)}`;
+    const knownList = clean(known, 300);
+    // focus — строки или { original, forms }: с формами слово узнаётся и как gikk/bøker.
+    const focusList = (Array.isArray(focus) ? focus : []).map(f => (typeof f === 'string'
+        ? { original: str(f, 60), forms: [] }
+        : { original: str(f?.original, 60), forms: clean(f?.forms, 8) })).filter(f => f.original).slice(0, 8);
+    const content = READING_PROMPT + `Знает: ${JSON.stringify(knownList)}\nПовторить: ${JSON.stringify(focusList.map(f => f.original))}`;
+    // Абзацы: модель иногда присылает «\n» буквами, а не переводом строки.
+    const lines = (s) => String(s).replace(/\\n/g, '\n');
+    const has = (t, f) => containsWord(t, f.original, f.forms);
     const ok = (d) => {
         if (typeof d?.text !== 'string' || typeof d?.translation !== 'string') return false;
         const n = d.text.trim().split(/\s+/).length;
-        const hit = focusList.filter(f => containsWord(d.text, f)).length;
+        const hit = focusList.filter(f => has(d.text, f)).length;
         return n >= 30 && n <= 250 && hit >= Math.ceil(focusList.length / 2);
     };
     const { data, model } = await deps.ask(content, ok, 1500);
+    const keep = (s, max) => (typeof s === 'string' ? lines(s).trim().slice(0, max) : '');
     return {
         title: unquote(str(data.title, 100)),
-        text: str(data.text, 2500),
-        translation: str(data.translation, 3000),
-        focus: focusList.filter(f => containsWord(data.text, f)),
+        text: keep(data.text, 2500),
+        translation: keep(data.translation, 3000),
+        focus: focusList.filter(f => has(data.text, f)).map(f => f.original),
         model,
     };
 }

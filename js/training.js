@@ -296,7 +296,8 @@ export function flip() {
 
 // Запоминалка под ответом: после ошибки — для любого слова, где она есть;
 // у пиявки без запоминалки — просим ИИ в фоне. Вызывается до записи ответа
-// в расписание, поэтому эта ошибка считается: четвёртое забывание — уже пиявка.
+// в расписание, поэтому ошибка, которая в него пойдёт, считается: четвёртое
+// забывание — уже пиявка (в практике расписание не меняется — не считается).
 const answerShown = () => t.checked !== null || t.answered || t.flipped;
 function showMnemonic(w, { wrong = true } = {}) {
     const el = $('tr-mnemonic');
@@ -304,7 +305,7 @@ function showMnemonic(w, { wrong = true } = {}) {
     if (w.mnemonic) {
         el.textContent = `💡 ${w.mnemonic}`;
         el.hidden = false;
-    } else if (isLeech(w) || (wrong && lapses(w) + 1 >= LEECH_LAPSES)) {
+    } else if (isLeech(w) || (wrong && scheduled() && lapses(w) + 1 >= LEECH_LAPSES)) {
         // Пришла поздно: показываем, только если на экране всё ещё ответ на это
         // слово, а не новый вопрос (слово могло вернуться в очередь).
         autoMnemonic(w, () => { if (t.active && word() === w && answerShown()) showMnemonic(w, { wrong }); });
