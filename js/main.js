@@ -23,6 +23,7 @@ import { ioActions, initIo } from './io.js';
 import { initLayoutFix } from './layout.js';
 import { shotActions, initShot } from './shot.js';
 import { openTatoeba, tatoebaActions } from './tatoeba.js';
+import { readingActions, onReadingAdded } from './reading.js';
 
 // ---------------------------------------------------------------------------
 // Добавление слова
@@ -246,6 +247,7 @@ const actions = {
     ...ioActions,
     ...shotActions,
     ...tatoebaActions,
+    ...readingActions,
     'add-word'() { addWord(); },
     'open-add'() { openAdd(); },
     'go'(el) { showView(el.dataset.view, { user: true }); },
@@ -436,6 +438,7 @@ async function init() {
     onListRendered(renderStats);
     onTrainingFinished(renderAll);
     onGameFinished(renderAll);
+    onReadingAdded(renderAll);
     // Правка из проверки: открытая форма редактирования получает новые поля.
     onCheckApplied((w) => {
         if ($('word-modal').classList.contains('open')) openWord(w.id);

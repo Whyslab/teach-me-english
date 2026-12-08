@@ -96,7 +96,7 @@ export function sm2(word, quality, now = Date.now(), random = Math.random, { eas
         if (quality === 3 && !easy) word.sm2Interval = Math.round(word.sm2Interval * 1.3);
         word.sm2Interval = fuzzInterval(word.sm2Interval, random);
         // Пиявка: пока не вспомнили 3 раза подряд (с этим ответом), не дальше 3 дней.
-        if (lapses(word) >= LEECH_LAPSES && streak(word) + 1 < LEECH_CURED_STREAK) {
+        if (lapses(word) >= LEECH_LAPSES && recallStreak(word) + (easy ? 0 : 1) < LEECH_CURED_STREAK) {
             word.sm2Interval = Math.min(word.sm2Interval, LEECH_MAX_INTERVAL);
         }
 
@@ -132,8 +132,17 @@ export function lapses(word) {
     return n;
 }
 
+// Серия «вспомнил сам» для лечения пиявки: угадывание из 4 (e) и «вспомнил
+// после ошибки» в тот же день (r) не в счёт, но и не прерывают серию.
+export function recallStreak(word) {
+    const h = word.history || [];
+    let n = 0;
+    for (let i = h.length - 1; i >= 0 && h[i].q > 0; i--) if (!h[i].r && !h[i].e) n++;
+    return n;
+}
+
 export function isLeech(word) {
-    return lapses(word) >= LEECH_LAPSES && streak(word) < LEECH_CURED_STREAK;
+    return lapses(word) >= LEECH_LAPSES && recallStreak(word) < LEECH_CURED_STREAK;
 }
 
 function pushHistory(word, entry) {

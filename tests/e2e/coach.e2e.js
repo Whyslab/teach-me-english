@@ -86,3 +86,46 @@ test('without AI the word window says so and keeps the card unchanged', async ()
     assert.equal(await page.isVisible('#wd-example-new'), false);
     await context.close();
 });
+
+test('reading: a text from known words; a word click shows the translation, an unknown word can be added', async () => {
+    const { page, context, errors } = await openApp(browser, server, { practiceOpen: true });
+    const studied = (id, original, translate, extra = {}) => ({ ...leech(id, original, translate, ''), history: [{ ts: Date.now() - 3 * DAY, q: 2, ef: 2.5 }], sm2Reps: 1, ...extra });
+    const extra = [['å bo', 'жить'], ['stor', 'большой'], ['en by', 'город'], ['ny', 'новый'], ['å like', 'любить'], ['god', 'хороший'], ['en dag', 'день'], ['å gå', 'идти'], ['en venn', 'друг'], ['kald', 'холодный']]
+        .map(([o, t], i) => studied(20 + i, o, t, o === 'en by' ? { pos: 'noun', gender: 'm', forms: { defSg: 'byen' } } : {}));
+    await page.evaluate((ws) => {
+        const all = [...JSON.parse(localStorage.getItem('myWords')), ...ws];
+        localStorage.setItem('myWords', JSON.stringify(all));
+        localStorage.setItem('pendingSync', JSON.stringify({ ids: ws.map(w => w.id), deleted: [] }));
+    }, extra);
+    await page.reload();
+    await waitSynced(page);
+    let sent = null;
+    await page.route('**/api/reading', async (route) => {
+        sent = route.request().postDataJSON();
+        await route.fulfill({ json: { title: 'Min venn', text: 'Jeg bor i byen.\nMin venn liker vinter.', translation: 'Я живу в городе.\nМой друг любит зиму.', focus: ['en by'] } });
+    });
+    await page.route('**/api/word/suggest', (route) => route.fulfill({ json: { original: 'vinter', pos: 'noun', gender: 'm', forms: {}, translate: 'зима', example: '', exampleTranslate: '', source: 'ai' } }));
+    await page.click('[data-action="start-reading"]');
+    await page.waitForSelector('#rd-body .rd-w');
+    assert.ok(sent.known.length >= 10 && sent.focus.length > 0, 'known and review words go to the server');
+    assert.equal(await page.textContent('#rd-title'), 'Min venn');
+    // Своё слово — по форме (byen → en by), из словаря.
+    assert.ok(await page.isVisible('#rd-body .rd-w.rd-own[data-t="byen"]'));
+    await page.click('#rd-body .rd-w[data-t="byen"]');
+    assert.match(await page.textContent('#rd-panel'), /en by — город\s*в словаре/);
+    // Незнакомое — подсказка и «Добавить».
+    await page.click('#rd-body .rd-w[data-t="vinter"]');
+    await page.waitForSelector('#rd-panel [data-action="reading-add"]');
+    assert.match(await page.textContent('#rd-panel'), /en vinter — зима/);
+    await page.click('#rd-panel [data-action="reading-add"]');
+    assert.match(await page.textContent('#rd-panel'), /добавлено/);
+    const added = await page.evaluate(() => JSON.parse(localStorage.getItem('myWords')).filter(w => w.original === 'vinter'));
+    assert.equal(added.length, 1);
+    assert.equal(added[0].translate, 'зима');
+    // Перевод текста — по кнопке.
+    assert.equal(await page.isVisible('#rd-translation'), false);
+    await page.click('#rd-translate-btn');
+    assert.match(await page.textContent('#rd-translation'), /Я живу в городе/);
+    assert.deepStrictEqual(errors, []);
+    await context.close();
+});

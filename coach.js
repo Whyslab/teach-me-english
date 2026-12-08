@@ -1,6 +1,7 @@
-// Помощь с трудными словами через ИИ-шлюз (ai.js):
+// Помощь через ИИ-шлюз (ai.js):
 //   POST /api/word/mnemonic — запоминалка (ассоциация) для слова-«пиявки»;
-//   POST /api/word/example  — новый простой пример из уже знакомых слов.
+//   POST /api/word/example  — новый простой пример из уже знакомых слов;
+//   POST /api/reading       — короткий текст для чтения из знакомых слов.
 // Ничего не сохраняет само: ответ показывает клиент, сохраняет пользователь
 // (пример) или клиент в поле mnemonic.
 const express = require('express');
@@ -21,13 +22,25 @@ const EXAMPLE_PROMPT = `Ты — учебник норвежского (букм
 Ответь только JSON: {"example":"…","exampleTranslate":"…"}
 `;
 
-// Есть ли в предложении само слово (или его форма): слово без артикля/å,
-// совпадение начала хотя бы в 3–4 буквы с каким-нибудь словом предложения.
-function containsWord(sentence, original) {
+const READING_PROMPT = `Ты пишешь тексты для чтения ученику норвежского (букмол) уровня A1–A2; родной язык — русский.
+Напиши связный простой текст на бытовую тему: 60–110 слов, 5–9 коротких предложений, настоящее время чаще всего.
+Используй как можно больше слов из списка «знает» и обязательно все слова из списка «повторить» (в любой нужной форме). Других слов — как можно меньше, только самые частые.
+Пиши грамотно: прилагательное согласуй с родом и числом (et stort hus, huset er stort, store hus), артикли и формы — как в учебнике.
+Дай короткий заголовок по-норвежски, текст и точный перевод текста на русский.
+Текст — несколькими абзацами по 2–4 предложения, абзацы раздели \\n.
+Ответь только JSON: {"title":"…","text":"…","translation":"…"}
+`;
+
+// Есть ли в предложении само слово или его форма: точное совпадение со
+// словом без артикля/å или с одной из известных форм (gikk, bøker); для слов
+// от 3 букв — ещё и начало (boka, glemmer). Короткие (gå, i) — только точно,
+// иначе «i» нашлось бы в «ikke».
+function containsWord(sentence, original, forms = []) {
     const base = String(original).toLowerCase().replace(/^(en|ei|et|å)\s+/, '').split(/\s+/)[0] || '';
-    const stem = base.slice(0, Math.max(3, Math.min(4, base.length)));
-    if (!stem) return false;
-    return String(sentence).toLowerCase().split(/[^\p{L}]+/u).some(t => t.startsWith(stem));
+    if (!base) return false;
+    const exact = new Set([base, ...(Array.isArray(forms) ? forms : []).map(f => String(f).toLowerCase().trim()).filter(Boolean)]);
+    const stem = base.length >= 3 ? base.slice(0, Math.min(4, base.length)) : null;
+    return String(sentence).toLowerCase().split(/[^\p{L}]+/u).some(t => exact.has(t) || (stem && t.startsWith(stem)));
 }
 
 const deps = {
@@ -45,13 +58,36 @@ async function mnemonic(w) {
 
 async function example(w, known) {
     const word = { original: str(w.original, 100), translate: str(w.translate, 200), oldExample: str(w.example, 300) };
+    const forms = (Array.isArray(w.forms) ? w.forms : []).map(f => str(f, 60)).filter(Boolean).slice(0, 8);
     const list = (Array.isArray(known) ? known : []).map(k => str(k, 60)).filter(Boolean).slice(0, 300);
     const content = EXAMPLE_PROMPT + `Слово: ${JSON.stringify(word)}\nЗнакомые слова: ${JSON.stringify(list)}`;
     const ok = (d) => typeof d?.example === 'string' && typeof d?.exampleTranslate === 'string'
-        && d.example.trim().split(/\s+/).length >= 2 && containsWord(d.example, word.original)
+        && d.example.trim().split(/\s+/).length >= 2 && containsWord(d.example, word.original, forms)
         && unquote(str(d.example, 300)).toLowerCase() !== word.oldExample.toLowerCase();
     const { data, model } = await deps.ask(content, ok, 400);
     return { example: unquote(str(data.example, 300)), exampleTranslate: unquote(str(data.exampleTranslate, 300)), model };
+}
+
+// Текст для чтения из знакомых слов; focus — слова, которые пора повторить:
+// хотя бы половина из них должна попасть в текст.
+async function reading(known, focus) {
+    const clean = (a, n) => (Array.isArray(a) ? a : []).map(k => str(k, 60)).filter(Boolean).slice(0, n);
+    const knownList = clean(known, 300), focusList = clean(focus, 8);
+    const content = READING_PROMPT + `Знает: ${JSON.stringify(knownList)}\nПовторить: ${JSON.stringify(focusList)}`;
+    const ok = (d) => {
+        if (typeof d?.text !== 'string' || typeof d?.translation !== 'string') return false;
+        const n = d.text.trim().split(/\s+/).length;
+        const hit = focusList.filter(f => containsWord(d.text, f)).length;
+        return n >= 30 && n <= 250 && hit >= Math.ceil(focusList.length / 2);
+    };
+    const { data, model } = await deps.ask(content, ok, 1500);
+    return {
+        title: unquote(str(data.title, 100)),
+        text: str(data.text, 2500),
+        translation: str(data.translation, 3000),
+        focus: focusList.filter(f => containsWord(data.text, f)),
+        model,
+    };
 }
 
 const router = express.Router();
@@ -74,5 +110,15 @@ function handler(fn) {
 
 router.post('/api/word/mnemonic', limiter, handler((w) => mnemonic(w)));
 router.post('/api/word/example', limiter, handler((w, known) => example(w, known)));
+router.post('/api/reading', limiter, async (req, res) => {
+    const known = req.body?.known;
+    if (!Array.isArray(known) || known.length < 10) return res.status(400).json({ error: 'known: хотя бы 10 знакомых слов' });
+    if (!deps.aiAvailable()) return res.status(503).json({ error: 'ИИ недоступен' });
+    try {
+        res.json(await reading(known, req.body.focus));
+    } catch (err) {
+        res.status(502).json({ error: err.message });
+    }
+});
 
-module.exports = { router, deps, mnemonic, example, containsWord };
+module.exports = { router, deps, mnemonic, example, reading, containsWord };

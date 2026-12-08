@@ -785,3 +785,26 @@ test('coach endpoints: 400 on a bad card, 503 without AI', async () => {
   await request(app).post('/api/word/example').send({ word: { original: 'hus' } }).expect(400);
   await request(app).post('/api/word/mnemonic').send({ word: { original: 'hus', translate: 'дом' } }).expect(503);
 });
+
+test('reading: 400 with fewer than 10 known words, 503 without AI', async () => {
+  await request(app).post('/api/reading').send({ known: ['a', 'b'] }).expect(400);
+  await request(app).post('/api/reading').send({}).expect(400);
+  await request(app).post('/api/reading').send({ known: Array.from({ length: 10 }, (_, i) => `w${i}`) }).expect(503);
+});
+
+// Клиент старше этой версии (закешированный service worker) шлёт слово без
+// поля mnemonic — запоминалка на сервере не должна стираться.
+test('a word sent without the mnemonic field keeps the stored one; an empty string clears it', async () => {
+  await replaceDeck([word({ id: 950, original: 'et vindu', translate: 'окно', mnemonic: 'Винду — окно' })]);
+  await request(app).post('/api/words/batch').send({ upserts: [word({ id: 950, original: 'et vindu', translate: 'окно, окошко' })], deletes: [] }).expect(200);
+  let got = (await request(app).get('/api/words').expect(200)).body.find(w => w.id === 950);
+  assert.equal(got.translate, 'окно, окошко');
+  assert.equal(got.mnemonic, 'Винду — окно');
+  await request(app).post('/api/words/batch').send({ upserts: [word({ id: 950, original: 'et vindu', translate: 'окно', mnemonic: '' })], deletes: [] }).expect(200);
+  got = (await request(app).get('/api/words').expect(200)).body.find(w => w.id === 950);
+  assert.equal(got.mnemonic, '');
+  // Новое слово без поля — пустая строка, не null.
+  await request(app).post('/api/words/batch').send({ upserts: [word({ id: 951, original: 'en stol', translate: 'стул' })], deletes: [] }).expect(200);
+  got = (await request(app).get('/api/words').expect(200)).body.find(w => w.id === 951);
+  assert.equal(got.mnemonic, '');
+});

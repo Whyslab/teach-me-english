@@ -2,7 +2,7 @@
 // клавиатура. Сами режимы — в mode-card.js, mode-choice.js, mode-drill.js;
 // состояние — в session.js.
 import { state, saveWords, saveSettings, introducedToday } from './store.js';
-import { sm2, selectSession, practiceQueue, isHard, isLeech } from './srs.js';
+import { sm2, selectSession, practiceQueue, isHard, isLeech, lapses, LEECH_LAPSES } from './srs.js';
 import { autoMnemonic } from './coach.js';
 import { displayWord, checkAnswer, normalizeAnswer, diffSentence, grammarHint, GENDERS } from './norsk.js';
 import { $, showToast, playSound, speak, stopSpeech, prefetchSpeech } from './ui.js';
@@ -287,21 +287,27 @@ export function flip() {
     if (t.flipped) {
         playSound('flip');
         if (!state.settings.autoSpeak) speak(displayWord(word()));
-        if (isLeech(word())) showMnemonic(word());
+        if (isLeech(word())) showMnemonic(word(), { wrong: false });
+    } else {
+        $('tr-mnemonic').hidden = true;   // снова вопрос — подсказка с ответом прячется
     }
     renderLinks(word());
 }
 
 // Запоминалка под ответом: после ошибки — для любого слова, где она есть;
-// у пиявки без запоминалки — просим ИИ в фоне и показываем, если слово ещё на экране.
-function showMnemonic(w) {
+// у пиявки без запоминалки — просим ИИ в фоне. Вызывается до записи ответа
+// в расписание, поэтому эта ошибка считается: четвёртое забывание — уже пиявка.
+const answerShown = () => t.checked !== null || t.answered || t.flipped;
+function showMnemonic(w, { wrong = true } = {}) {
     const el = $('tr-mnemonic');
     if (!el) return;
     if (w.mnemonic) {
         el.textContent = `💡 ${w.mnemonic}`;
         el.hidden = false;
-    } else if (isLeech(w)) {
-        autoMnemonic(w, () => { if (t.active && word() === w) showMnemonic(w); });
+    } else if (isLeech(w) || (wrong && lapses(w) + 1 >= LEECH_LAPSES)) {
+        // Пришла поздно: показываем, только если на экране всё ещё ответ на это
+        // слово, а не новый вопрос (слово могло вернуться в очередь).
+        autoMnemonic(w, () => { if (t.active && word() === w && answerShown()) showMnemonic(w, { wrong }); });
     }
 }
 

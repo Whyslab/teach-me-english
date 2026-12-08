@@ -830,6 +830,25 @@ test('a leech is scheduled at most 3 days ahead until the third correct answer i
     assert.ok(sm2(plain, 2, now, fixed).sm2Interval > LEECH_MAX_INTERVAL, 'an ordinary word is not capped');
 });
 
+test('a leech is cured only by recalling it: guessing from four and same-day repeats do not count', async () => {
+    const { isLeech, recallStreak } = await load('srs.js');
+    const base = [2, 0, 2, 0, 2, 0, 2, 0].map((q, i) => ({ ts: i, q }));
+    const w = (...tail) => ({ history: [...base, ...tail] });
+    assert.equal(recallStreak(w({ ts: 9, q: 2, r: 1 }, { ts: 10, q: 2, e: 1 }, { ts: 11, q: 2, e: 1 })), 0);
+    assert.equal(isLeech(w({ ts: 9, q: 2, r: 1 }, { ts: 10, q: 2, e: 1 }, { ts: 11, q: 2 }, { ts: 12, q: 2 })), true, 'two real recalls — still a leech');
+    assert.equal(isLeech(w({ ts: 10, q: 2, e: 1 }, { ts: 11, q: 2 }, { ts: 12, q: 2 }, { ts: 13, q: 2 })), false, 'three real recalls — cured');
+});
+
+// Первая загрузка после обновления: локальное слово (без mnemonic) и то же
+// слово с сервера (mnemonic: '') — один отпечаток, иначе ушли бы все 199 слов.
+test('an old local word and the same word from the new server have one fingerprint', async () => {
+    const { normalizeWord } = await load('srs.js');
+    const { fingerprint } = await load('sync.js');
+    const local = { id: 5, original: 'et hus', translate: 'дом', example: 'Huset er stort.', history: [{ ts: 1, q: 2, ef: 2.5 }], sm2Reps: 1, pos: 'noun', gender: 'n', forms: {} };
+    const server = { ...local, exampleTranslate: '', level: 0, nextReview: 0, forgetStep: 0, tags: [], sm2EF: 2.5, sm2Interval: 1, addedAt: 0, mnemonic: '' };
+    assert.equal(fingerprint(normalizeWord(local)), fingerprint(normalizeWord(server)));
+});
+
 test('normalizeWord keeps a mnemonic as text, at most 300 characters', async () => {
     const { normalizeWord } = await load('srs.js');
     assert.equal(normalizeWord({ id: 1, original: 'a', translate: 'b', mnemonic: '  связь  ' }).mnemonic, 'связь');
@@ -846,6 +865,30 @@ test('a phrase follow-up needs sound', async () => {
     assert.ok(!modes.has('phrase'), [...modes].join());
     for (let i = 0; i < 200; i++) modes.add(followUp({ mode: 'write-no-ru', word: w, primary: true })?.mode);
     assert.ok(modes.has('phrase'), 'with sound it does come up');
+});
+
+test('reading: own words are found by form, focus starts with leeches, the text is escaped', async () => {
+    const { ownWord, focusWords, readingHtml } = await load('reading-core.js');
+    const words = [
+        fresh(1, { original: 'ei bok', translate: 'книга', pos: 'noun', forms: { defSg: 'boka', indefPl: 'bøker' }, history: [{ ts: 1, q: 2 }], sm2Reps: 1, nextReview: Date.now() + 9e8 }),
+        fresh(2, { original: 'å spise', translate: 'есть', forms: { present: 'spiser' }, history: [2, 0, 2, 0, 2, 0, 2, 0].map((q, i) => ({ ts: i, q })), sm2Reps: 0 }),
+        fresh(3, { original: 'kald', translate: 'холодный' }),
+    ];
+    assert.equal(ownWord('Boka', words)?.id, 1);
+    assert.equal(ownWord('bøker', words)?.id, 1);
+    assert.equal(ownWord('spiser', words)?.id, 2);
+    assert.equal(ownWord('hus', words), null);
+    const more = [fresh(7, { original: 'å like', translate: 'любить' }), fresh(8, { original: 'et hus', translate: 'дом' }), fresh(9, { original: 'en by', translate: 'город' })];
+    assert.equal(ownWord('liker', more)?.id, 7);
+    assert.equal(ownWord('huset', more)?.id, 8);
+    assert.equal(ownWord('huske', more), null, 'not every word that starts the same');
+    assert.equal(ownWord('byer', more), null, 'two-letter stems only by their forms');
+    assert.deepStrictEqual(focusWords(words, 2), ['å spise', 'ei bok'], 'the leech first, new words never');
+    const html = readingHtml('Boka <img src=x>\nVi spiser.', words);
+    assert.ok(!html.includes('<img'), html);
+    assert.match(html, /class="rd-w rd-own" data-action="reading-word" data-t="Boka"/);
+    assert.match(html, /data-t="img"/);
+    assert.equal((html.match(/<p /g) || []).length, 2, 'paragraphs kept');
 });
 
 test('lessonSize counts the same words as buildLesson, tasks within LESSON_MAX', async () => {

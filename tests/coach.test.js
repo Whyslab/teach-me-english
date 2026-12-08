@@ -40,3 +40,24 @@ test('a mnemonic must be a real text, at most 300 characters', async () => {
     models({ mnemonic: 12 });
     await assert.rejects(coach.mnemonic({ original: 'x', translate: 'y' }));
 });
+
+test('a reading text must cover at least half of the words to review and be of sane length', async () => {
+    const long = 'Jeg bor i et hus. '.repeat(10);
+    models(
+        { title: 'T', text: 'Kort tekst.', translation: 'x' },                          // короткий
+        { title: 'T', text: long, translation: 'x' },                                   // нет слов «повторить»
+        { title: '«Huset»', text: `${long} Katten sover på boka.`, translation: 'Перевод' },
+    );
+    const r = await coach.reading(Array.from({ length: 12 }, (_, i) => `ord${i}`), ['en katt', 'ei bok', 'å glemme', 'et vindu']);
+    assert.equal(r.title, 'Huset');
+    assert.match(r.text, /Katten sover/);
+    assert.deepStrictEqual(r.focus, ['en katt', 'ei bok'], 'which review words made it into the text');
+});
+
+test('containsWord: short words only exactly, irregular forms via the known forms', () => {
+    assert.ok(!coach.containsWord('Jeg har ikke tid.', 'i'), '«i» is not found in «ikke»');
+    assert.ok(coach.containsWord('Vi bor i Oslo.', 'i'));
+    assert.ok(!coach.containsWord('Han gikk hjem.', 'å gå'));
+    assert.ok(coach.containsWord('Han gikk hjem.', 'å gå', ['går', 'gikk', 'gått']));
+    assert.ok(coach.containsWord('Hun har mange bøker.', 'ei bok', ['boka', 'bøker', 'bøkene']));
+});

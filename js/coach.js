@@ -15,11 +15,16 @@ async function post(url, body, timeoutMs = 60000) {
         signal: AbortSignal.timeout(timeoutMs),
     });
     if (res.status === 503) throw new Error('ИИ сейчас недоступен');
-    if (!res.ok) throw new Error(`сервер ответил ${res.status}`);
+    if (!res.ok) {
+        // 502 — модели не справились (ответ не прошёл проверку) или шлюз упал: текст от сервера.
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || `сервер ответил ${res.status}`);
+    }
     return res.json();
 }
 
-const card = (w) => ({ original: displayWord(w), translate: w.translate, example: w.example || '' });
+// Формы — чтобы сервер узнал слово в примере и в неправильной форме (gå → gikk).
+const card = (w) => ({ original: displayWord(w), translate: w.translate, example: w.example || '', forms: Object.values(w.forms || {}) });
 
 // Запоминалка от ИИ → в слово и на сервер. Возвращает текст.
 export async function requestMnemonic(w) {

@@ -1180,3 +1180,20 @@ body { font-weight: 600; }
 .wd-example-new { border: 2px dashed var(--border-hi); border-radius: var(--r-md); padding: 10px 12px; display: grid; gap: 6px; }
 .wd-example-new .buttons-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .wd-wait { font-size: 13px; color: var(--text-3); }
+
+/* Чтение: текст крупно, каждое слово — кнопка; свои слова подчёркнуты пунктиром. */
+#reading-modal .reading-inner { max-width: 680px; }
+.rd-note { font-size: 13px; color: var(--text-2); margin-bottom: 10px; }
+.rd-note.rd-bad { color: var(--red); }
+.rd-text { font-size: 19px; line-height: 1.75; }
+.rd-text p { margin: 0 0 10px; }
+.rd-w { font: inherit; color: inherit; background: none; border: 0; padding: 0 1px; margin: 0; border-radius: 4px; cursor: pointer; }
+.rd-w.rd-own { text-decoration: underline dotted var(--accent-2); text-underline-offset: 5px; text-decoration-thickness: 2px; }
+.rd-w:hover { background: var(--bg-3); }
+.rd-w.on { background: rgb(28 176 246 / .22); }
+.rd-w:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.rd-translation { font-size: 14px; line-height: 1.5; color: var(--text-2); background: var(--bg-2); border-radius: var(--r-md); padding: 10px 12px; margin-top: 8px; }
+.rd-panel { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; font-size: 16px;
+    background: var(--bg-2); border: 1px solid var(--border-hi); border-radius: var(--r-md); padding: 10px 12px; margin-top: 10px; }
+.rd-panel .btn { margin-left: auto; }
+.rd-tag { font-size: 12px; color: var(--green); font-weight: 700; }

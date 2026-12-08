@@ -432,7 +432,7 @@ const UPSERT_SQL = `
         sm2Reps = excluded.sm2Reps, history = excluded.history,
         addedAt = excluded.addedAt, pos = excluded.pos,
         gender = excluded.gender, forms = excluded.forms,
-        mnemonic = excluded.mnemonic`;
+        mnemonic = COALESCE(excluded.mnemonic, words.mnemonic)`;
 
 function wordParams(w) {
     return [
@@ -453,7 +453,10 @@ function wordParams(w) {
         POS_VALUES.has(w.pos) ? (w.pos || '') : '',
         w.pos === 'noun' ? (w.gender || '') : '',
         JSON.stringify(parseForms(w.forms)),
-        typeof w.mnemonic === 'string' ? w.mnemonic.slice(0, 300) : '',
+        // Нет поля (клиент старше этой версии, закешированный service worker'ом) —
+        // NULL, и запоминалка на сервере остаётся (COALESCE в UPSERT_SQL);
+        // пустая строка — очистить.
+        typeof w.mnemonic === 'string' ? w.mnemonic.slice(0, 300) : null,
     ];
 }
 

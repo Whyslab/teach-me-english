@@ -155,6 +155,7 @@
                 <button class="mode-tile" data-action="start-listen" title="Звучит предложение — выбери перевод"><span class="mode-ic c7"><svg class="ic"><use href="#i-ear"/></svg></span><b>На слух</b><small>понимание фраз</small></button>
                 <button class="mode-tile" data-action="start-order" title="Расставь слова предложения по порядку"><span class="mode-ic c8"><svg class="ic"><use href="#i-blocks"/></svg></span><b>Собери</b><small>порядок слов</small></button>
                 <button class="mode-tile" data-action="start-phrase" title="Звучит предложение — пишешь его целиком, ошибки видно по словам"><span class="mode-ic c4"><svg class="ic"><use href="#i-headphones"/></svg></span><b>Диктант фраз</b><small>пиши предложение</small></button>
+                <button class="mode-tile" data-action="start-reading" title="ИИ напишет короткий текст из слов, которые ты знаешь"><span class="mode-ic c3"><svg class="ic"><use href="#i-book"/></svg></span><b>Чтение</b><small>текст из твоих слов</small></button>
                 <button class="mode-tile" data-action="start-hard"><span class="mode-ic c9"><svg class="ic"><use href="#i-alert"/></svg></span><b>Трудные</b><small>частые ошибки</small></button>
             </div>
         </details>
@@ -591,6 +592,18 @@
         <div class="buttons-row">
             <button class="btn btn-ghost" data-action="close-modal">Оставить как есть</button>
             <button id="check-apply" class="btn btn-primary" data-action="check-apply" style="margin-left:auto" hidden>Применить</button>
+        </div>
+    </div>
+</div>
+
+<div id="reading-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Чтение">
+    <div class="modal-inner sheet reading-inner">
+        <div class="modal-title"><span id="rd-title" lang="nb">Чтение</span><button class="modal-close" data-action="close-modal" aria-label="Закрыть"><svg class="ic"><use href="#i-x"/></svg></button></div>
+        <div id="rd-body"></div>
+        <div id="rd-panel" class="rd-panel" aria-live="polite" hidden></div>
+        <div class="buttons-row">
+            <button id="rd-translate-btn" class="btn btn-ghost" data-action="reading-translate" hidden>Перевод текста</button>
+            <button class="btn btn-ghost" data-action="reading-new" style="margin-left:auto">Другой текст</button>
         </div>
     </div>
 </div>

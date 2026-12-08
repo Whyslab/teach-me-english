@@ -400,24 +400,25 @@ export function findWord(id) {
 // Действия (data-action)
 // ---------------------------------------------------------------------------
 // Запоминалка и новый пример (ИИ). Ответ на старое окно не рисуется: номер запроса.
-let coachRequest = 0;
+let mnemonicRequest = 0;
+let exampleRequest = 0;
 let pendingExample = null;   // { id, example, exampleTranslate }
 
 async function askMnemonic(el) {
     const w = findWord(el.dataset.id);
     if (!w) return;
-    const my = ++coachRequest;
+    const my = ++mnemonicRequest;
     const box = $('wd-body').querySelector('#wd-mnemonic');
     el.disabled = true;
     box.hidden = false;
     box.textContent = '💡 Придумываю… до минуты';
     try {
         const text = await requestMnemonic(w);
-        if (my !== coachRequest || !box.isConnected) return;
+        if (my !== mnemonicRequest || !box.isConnected) return;
         box.textContent = `💡 ${text}`;
         el.title = 'ИИ придумает другую ассоциацию';
     } catch (err) {
-        if (my !== coachRequest || !box.isConnected) return;
+        if (my !== mnemonicRequest || !box.isConnected) return;
         box.textContent = w.mnemonic ? `💡 ${w.mnemonic}` : '';
         box.hidden = !w.mnemonic;
         showToast(`Не получилось: ${err.message}`, 'error', 3500);
@@ -429,7 +430,7 @@ async function askMnemonic(el) {
 async function askExample(el) {
     const w = findWord(el.dataset.id);
     if (!w) return;
-    const my = ++coachRequest;
+    const my = ++exampleRequest;
     const box = $('wd-body').querySelector('#wd-example-new');
     el.disabled = true;
     pendingExample = null;
@@ -437,7 +438,7 @@ async function askExample(el) {
     box.innerHTML = '<div class="wd-wait">Составляю пример из знакомых слов… до минуты</div>';
     try {
         const r = await requestExample(w);
-        if (my !== coachRequest || !box.isConnected) return;
+        if (my !== exampleRequest || !box.isConnected) return;
         pendingExample = { id: w.id, ...r };
         box.innerHTML = `
             <div class="wd-wait">Новый пример${w.example ? ' — заменит старый, только если возьмёшь' : ''}:</div>
@@ -449,7 +450,7 @@ async function askExample(el) {
                 <button class="btn btn-ghost btn-sm" data-action="word-example-cancel">Оставить ${w.example ? 'старый' : 'без примера'}</button>
             </div>`;
     } catch (err) {
-        if (my !== coachRequest || !box.isConnected) return;
+        if (my !== exampleRequest || !box.isConnected) return;
         box.hidden = true;
         showToast(`Не получилось: ${err.message}`, 'error', 3500);
     } finally {
