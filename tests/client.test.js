@@ -275,6 +275,16 @@ test('sm2 keeps at most 30 history entries', async () => {
     assert.equal(w.history.length, 30);
 });
 
+test('formsHtml labels every form and escapes it', async () => {
+    const { formsHtml } = await load('norsk.js');
+    const html = formsHtml({ pos: 'noun', forms: { defSg: 'mannen', indefPl: 'menn', defPl: '<b>x</b>' } });
+    assert.match(html, /<b lang="nb">mannen<\/b><small>опр\. ед\.<\/small>/);
+    assert.match(html, /<b lang="nb">menn<\/b><small>неопр\. мн\.<\/small>/);
+    assert.match(html, /&lt;b&gt;x&lt;\/b&gt;/);
+    assert.equal(formsHtml({ pos: 'noun', forms: {} }), '');
+    assert.equal(formsHtml({ pos: 'other', forms: { defSg: 'x' } }), '');
+});
+
 test('normalizeWord keeps only numbers in the answer history (it goes into markup)', async () => {
     const { normalizeWord } = await load('srs.js');
     const w = normalizeWord({ original: 'a', translate: 'b', history: [

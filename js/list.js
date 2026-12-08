@@ -2,8 +2,9 @@
 import { state, saveWords, introducedToday } from './store.js';
 import { selectSession, isNew, isHard, normalizeWord } from './srs.js';
 import { escapeHtml, escapeAttr, highlightMatch, plural } from './util.js';
-import { GENDERS, POS, displayWord, formsLine, lookupUrls } from './norsk.js';
+import { GENDERS, POS, displayWord, formsHtml, lookupUrls } from './norsk.js';
 import { $, showToast, showConfirm, openModal, closeModal, speak } from './ui.js';
+import { LESSON_BUDGET, LESSON_MAX } from './lesson.js';
 import { fillWordForm, readWordForm, syncGrammarVisibility } from './wordform.js';
 
 const PAGE = 100;
@@ -135,14 +136,14 @@ export function openWord(id) {
         w.pos === 'noun' && GENDERS[w.gender] ? `<span class="gram-chip g-${w.gender}">${GENDERS[w.gender].article}</span> ${GENDERS[w.gender].ru} род` : '',
         w.pos && POS[w.pos] && w.pos !== 'noun' ? POS[w.pos] : (w.pos === 'noun' && !GENDERS[w.gender] ? POS.noun : ''),
     ].filter(Boolean).join(' · ');
-    const forms = formsLine(w);
+    const forms = formsHtml(w);
     const answers = (w.history || []).length;
     $('wd-title').textContent = displayWord(w);
     $('wd-body').innerHTML = `
         <div class="wd-main">
             <div class="wd-translate">${escapeHtml(w.translate)}</div>
             ${gram ? `<div class="wd-gram">${gram}</div>` : ''}
-            ${forms ? `<div class="wd-forms" lang="nb">${escapeHtml(forms)}</div>` : ''}
+            ${forms ? `<div class="wd-forms forms-labelled">${forms}</div>` : ''}
         </div>
         ${w.example ? `<div class="wd-example">
             <div class="ex-no" lang="nb"><span>${escapeHtml(w.example)}</span>
@@ -257,6 +258,19 @@ export function sessionPreview() {
     });
 }
 
+// «Урок ≈ 4 мин · 8 слов · ждут 23»: урок берёт до LESSON_BUDGET слов,
+// задание ≈ 15 с, у нового слова два задания (знакомство и вопрос).
+function lessonLine(reviews, fresh) {
+    const total = reviews + fresh;
+    const inLesson = Math.min(total, LESSON_BUDGET);
+    const newShare = total ? fresh / total : 0;
+    const tasks = Math.min(LESSON_MAX, Math.round(inLesson * (1 + newShare) + inLesson * 0.5));
+    const mins = Math.max(1, Math.round(tasks * 15 / 60));
+    const parts = [`Урок ≈ ${mins} мин`, `${inLesson} ${plural(inLesson, ['слово', 'слова', 'слов'])}`];
+    if (total > inLesson) parts.push(`ждут ${total}`);
+    return parts.join(' · ');
+}
+
 function renderStartButton() {
     const btn = $('start-training-btn');
     const lesson = $('lesson-btn');
@@ -268,7 +282,9 @@ function renderStartButton() {
     if (total > 0) {
         btn.textContent = `Карточки · ${total}`;
         btn.classList.remove('done');
-        lesson.textContent = `Продолжить · ${total}`;
+        // Число на кнопке обещало «23», а урок берёт ~8 слов — число теперь в
+        // строке под кнопкой, вместе с временем.
+        lesson.textContent = 'Продолжить';
         lesson.classList.remove('done');
         if (title) title.textContent = reviews.length ? 'Пора повторить' : 'Новые слова ждут';
     } else {
@@ -278,19 +294,15 @@ function renderStartButton() {
         lesson.classList.add('done');
         if (title) title.textContent = state.words.length ? 'Всё повторено' : 'Добро пожаловать';
     }
-    const due = $('hero-due');
-    if (due) due.textContent = reviews.length ? `${reviews.length} ${plural(reviews.length, ['повторение', 'повторения', 'повторений'])}` : '';
-    const nw = $('hero-new');
-    if (nw) nw.textContent = fresh.length ? `${fresh.length} ${plural(fresh.length, ['новое', 'новых', 'новых'])}` : '';
     const date = $('hero-date');
     if (date) date.textContent = new Date().toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
     const hint = $('start-hint');
     if (hint) {
-        const newLeft = Math.max(0, state.settings.newPerDay - introducedToday());
         hint.textContent = !state.words.length ? 'Добавь слова — и начнём.'
             : paused && waiting ? `Новые на паузе: к повторению ${state.settings.pauseNewAt} и больше — сначала разбери долг.`
-            : waiting > fresh.length ? `Ещё ${waiting - fresh.length} ${plural(waiting - fresh.length, ['новое слово ждёт', 'новых слова ждут', 'новых слов ждут'])} · лимит ${state.settings.newPerDay} в день, сегодня осталось ${newLeft}`
-            : total === 0 ? 'Новые слова откроются завтра. «Другие режимы» доступны всегда.' : '';
+            : total > 0 ? lessonLine(reviews.length, fresh.length)
+            : waiting ? `Новые слова откроются завтра (лимит ${state.settings.newPerDay} в день). А пока — игры ниже.`
+            : 'Всё повторено. Сыграй в игру ниже или добавь слова.';
     }
 }
 

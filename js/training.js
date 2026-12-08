@@ -152,7 +152,7 @@ const QUESTION = {
     'gender': 'Какой род?',
     'forms': 'Напиши форму',
     'cloze': 'Вставь пропущенное слово',
-    'listen': 'Что ты услышал?',
+    'listen': 'Выбери перевод услышанного',
     'order': 'Собери предложение',
 };
 
@@ -309,7 +309,10 @@ export function checkWritten() {
     const shown = DRILL_MODES.includes(t.mode) ? expected : toNorwegian ? displayWord(w) : expected;
     const fb = $('tr-feedback');
     if (t.checked === 'correct') {
-        fb.textContent = 'Верно!';
+        // Карточка ответ больше не показывает: если написал другой вариант
+        // (одно из значений, без артикля), основной — здесь.
+        const same = input.value.trim().toLowerCase() === String(shown).trim().toLowerCase();
+        fb.textContent = same ? 'Верно!' : `Верно: ${shown}`;
         fb.className = 'tr-feedback ok';
     } else if (t.checked === 'letters') {
         fb.textContent = `Почти — проверь æ ø å: ${shown}`;
@@ -535,6 +538,8 @@ export function handleTrainingKey(e) {
 
     const writing = WRITE_MODES.includes(t.mode) && !checksWithoutGrades();
     if ((e.code === 'Space' || e.key === 'Enter') && t.mode === 'cards') { flip(); return true; }
+    // «На слух»: Пробел — прослушать ещё раз (кнопки-динамика в карточке больше нет).
+    if (e.code === 'Space' && t.mode === 'listen') { speakCurrent(); return true; }
     // Зажатый Enter не должен пролистать знакомства, не дав прочитать слово.
     if ((e.code === 'Space' || e.key === 'Enter') && t.mode === 'intro') { if (!e.repeat) advance(); return true; }
     if (e.key === 'Enter' && CHOICE_MODES.includes(t.mode) && t.answered) { advance(); return true; }

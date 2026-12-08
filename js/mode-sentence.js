@@ -29,14 +29,15 @@ const optionButton = (i, html) =>
     `<button class="quiz-option" data-action="tr-choose" data-index="${i}"><span class="opt-key">${i + 1}</span>${html}</button>`;
 
 export function renderListen(w) {
+    // Вопрос — в заголовке, повтор звука — синяя кнопка под карточкой; сама
+    // карточка появляется после ответа, с текстом предложения. Так четыре
+    // варианта влезают в невысокое окно.
     $('tr-prompt').innerHTML = `
-        <div class="prompt-label">Что прозвучало?</div>
-        <button class="listen-btn" data-action="tr-speak" aria-label="Прослушать ещё раз">🔊</button>
         <div class="prompt-sentence" id="listen-sentence" lang="nb" hidden>${escapeHtml(w.example)}</div>`;
     const pool = [...new Set(withExample().filter(x => x.id !== w.id).map(x => x.exampleTranslate))]
         .filter(tr => tr !== w.exampleTranslate);
     t.options = shuffle([w.exampleTranslate, ...shuffle(pool).slice(0, 3)]);
-    $('tr-options').className = 'tr-options';
+    $('tr-options').className = 'tr-options grid-2';
     $('tr-options').innerHTML = t.options.map((o, i) => optionButton(i, escapeHtml(o))).join('');
 }
 

@@ -86,6 +86,9 @@ test('a held Enter checks the answer once and does not skip to the next word', a
     await page.keyboard.up('Enter');
     assert.match(await page.textContent('#tr-feedback'), /Правильно/, 'the answer stays on screen');
     assert.ok(await page.isDisabled('#tr-input'), 'still the checked word, not the next one');
+    // Вопрос не подменяется крупным ответом: он на месте, ответ — только в панели.
+    assert.ok(await page.isVisible('#card-front'), 'the question stays after the check');
+    assert.equal(await page.isVisible('#card-back-text'), false, 'the answer is not repeated on the card');
     assert.equal(await page.textContent('#card-front'), first);
     assert.deepStrictEqual(errors, []);
     await page.keyboard.press('Escape');
@@ -233,6 +236,8 @@ test('the help explains levels and opens from the settings', async () => {
 test('separate modes are folded under «Другие режимы», can be opened, and the choice is remembered', async () => {
     const { page, context } = await openApp(browser, server, { practiceOpen: false });
     assert.ok(await page.isVisible('#lesson-btn'), 'one main button');
+    assert.equal((await page.textContent('#lesson-btn')).trim(), 'Продолжить', 'no count on the button — a lesson takes ~8 words');
+    assert.match(await page.textContent('#start-hint'), /^Урок ≈ \d+ мин · \d+ (слово|слова|слов)/);
     assert.equal(await page.isVisible('[data-action="start-quiz"]'), false, 'folded by default');
     await page.click('#practice-details summary');
     assert.ok(await page.isVisible('[data-action="start-quiz"]'));
@@ -289,6 +294,7 @@ test('a lesson: a new word is introduced, then asked; the answer moves the sched
     assert.ok(await page.isVisible('#results-modal.open'));
     assert.equal(await page.textContent('#results-title'), 'Урок прерван', 'a lesson left by Esc is not «пройден»');
     assert.ok(await page.isVisible('#results-more'), '«Ещё урок» while words wait');
+    assert.equal(await page.textContent('#results-more'), 'Ещё урок');
     await page.waitForTimeout(700);
     await page.keyboard.press('Enter');
     assert.ok(await page.isVisible('#training-section'), 'Enter starts the next lesson');
@@ -308,6 +314,11 @@ test('listening: a sentence plays, the translation is chosen, then the sentence 
     const heard = (await page.evaluate(() => window.__played))[0];
     assert.ok(heard.split(' ').length >= 2, `a whole sentence is played: «${heard}»`);
     assert.equal(await page.isVisible('#listen-sentence'), false, 'the text is hidden until the answer');
+    assert.equal(await page.isVisible('#tr-prompt'), false, 'no empty card before the answer');
+    assert.match(await page.getAttribute('#tr-options', 'class'), /grid-2/, 'four options in a 2×2 grid fit a low window');
+    const before = (await page.evaluate(() => window.__played)).length;
+    await page.keyboard.press('Space');
+    await page.waitForFunction((n) => window.__played.length > n, before);
     const right = await page.evaluate((s) => JSON.parse(localStorage.getItem('myWords')).find(w => w.example === s).exampleTranslate, heard);
     const options = await page.$$eval('#tr-options .quiz-option', bs => bs.map(b => b.textContent.slice(1)));
     await page.keyboard.press(String(options.indexOf(right) + 1));

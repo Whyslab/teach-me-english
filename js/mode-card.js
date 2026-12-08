@@ -1,6 +1,6 @@
 // Карточка: обычные карточки, письмо в обе стороны и диктант.
 import { state } from './store.js';
-import { displayWord, formsLine, lookupUrls } from './norsk.js';
+import { displayWord, formsHtml, lookupUrls } from './norsk.js';
 import { escapeHtml } from './util.js';
 import { $ } from './ui.js';
 import { t } from './session.js';
@@ -41,8 +41,8 @@ export function renderCard(w) {
         back.lang = t.noFront ? 'ru' : 'nb';
     }
 
-    const forms = formsLine(w);
-    $('card-forms').textContent = forms;
+    const forms = formsHtml(w);
+    $('card-forms').innerHTML = forms;
     $('card-forms').hidden = !forms;
     $('card-example').textContent = w.example || '';
     $('card-example-translate').textContent = w.exampleTranslate || '';
@@ -56,11 +56,11 @@ export function renderCard(w) {
 // Знакомство с новым словом в уроке: всё сразу — слово, перевод, формы,
 // пример. Ничего не спрашивает, дальше по Enter.
 export function renderIntro(w) {
-    const forms = formsLine(w);
+    const forms = formsHtml(w);
     $('tr-prompt').innerHTML = `
         <div class="prompt-main" lang="nb">${escapeHtml(displayWord(w))}</div>
         <div class="prompt-sub">${escapeHtml(w.translate)}</div>
-        ${forms ? `<div class="prompt-label intro-forms" lang="nb">${escapeHtml(forms)}</div>` : ''}
+        ${forms ? `<div class="prompt-label intro-forms forms-labelled">${forms}</div>` : ''}
         ${w.example ? `<div class="prompt-sentence intro-example" lang="nb">${escapeHtml(w.example)}</div>` : ''}
         ${w.exampleTranslate ? `<div class="prompt-sub">${escapeHtml(w.exampleTranslate)}</div>` : ''}`;
 }

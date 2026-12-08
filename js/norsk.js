@@ -328,6 +328,16 @@ export function sameOrder(picked, answer) {
     return picked.length === answer.length && norm(picked) === norm(answer);
 }
 
+// Те же формы с подписями — без них «mannen · menn · mennene» не говорит,
+// какая из них какая. Возвращает HTML (всё экранировано).
+export function formsHtml(word) {
+    const forms = word?.forms || {};
+    return formsFor(word?.pos)
+        .filter(([key]) => forms[key])
+        .map(([key, , ru]) => `<span class="form-item"><b lang="nb">${escapeHtml(forms[key])}</b><small>${escapeHtml(ru)}</small></span>`)
+        .join('');
+}
+
 // ---------------------------------------------------------------------------
 // Словари
 // ---------------------------------------------------------------------------

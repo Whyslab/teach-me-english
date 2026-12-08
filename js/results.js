@@ -27,7 +27,7 @@ export function showResults() {
     $('results-grid').innerHTML = cards.map(([v, l, c]) =>
         `<div class="result-card ${c}"><div class="rc-value">${escapeHtml(String(v))}</div><div class="rc-label">${escapeHtml(l)}</div></div>`).join('');
 
-    const hard = [...t.mistakes.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5)
+    const hard = [...t.mistakes.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3)
         .map(([id, n]) => {
             const w = state.words.find(x => x.id === id);
             return w ? `<div class="results-hard-item"><span lang="nb">${escapeHtml(displayWord(w))}</span><span class="fst-trans">${escapeHtml(w.translate)}</span><span class="results-hard-cnt">${n}× ✗</span></div>` : '';
@@ -48,7 +48,7 @@ export function showResults() {
         pauseNewAt: state.settings.pauseNewAt,
     }).queue.length : 0;
     $('results-more').hidden = !left;
-    $('results-more').textContent = `Ещё урок · ${left}`;
+    $('results-more').textContent = 'Ещё урок';
     $('results-done').classList.toggle('btn-primary', !left);
     $('results-done').classList.toggle('btn-ghost', Boolean(left));
     // Вышел по Esc посреди урока — это не «пройден».
