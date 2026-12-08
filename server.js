@@ -144,6 +144,7 @@ async function migrate() {
         ["pos",         "ALTER TABLE words ADD COLUMN pos TEXT DEFAULT ''"],
         ["gender",      "ALTER TABLE words ADD COLUMN gender TEXT DEFAULT ''"],
         ["forms",       "ALTER TABLE words ADD COLUMN forms TEXT DEFAULT '{}'"],
+        ["mnemonic",    "ALTER TABLE words ADD COLUMN mnemonic TEXT DEFAULT ''"],
     ];
     const cols = new Set((await all("PRAGMA table_info(words)")).map(c => c.name));
     for (const [col, sql] of migrations) {
@@ -312,6 +313,7 @@ lingu.deps.knownWords = async () => {
 app.use(lingu.router);
 app.use(require('./suggest').router);
 app.use(require('./check').router);
+app.use(require('./coach').router);
 
 app.get('/', (req, res) => {
     res.sendFile(path.join(__dirname, 'index.html'));
@@ -367,7 +369,8 @@ function rowToWord(row) {
         addedAt: Number(row.addedAt) || 0,
         pos: POS_VALUES.has(row.pos) ? row.pos : '',
         gender: GENDER_VALUES.has(row.gender) ? row.gender : '',
-        forms: parseForms(row.forms)
+        forms: parseForms(row.forms),
+        mnemonic: typeof row.mnemonic === 'string' ? row.mnemonic : '',
     };
 }
 
@@ -405,7 +408,8 @@ function validateWord(w) {
         typeof w.id === 'number' && Number.isFinite(w.id) &&
         typeof w.original === 'string' && w.original.length <= 100 &&
         typeof w.translate === 'string' && w.translate.length <= 500 &&
-        tagsOk && historyOk && grammarOk
+        tagsOk && historyOk && grammarOk &&
+        (w.mnemonic === undefined || w.mnemonic === null || typeof w.mnemonic === 'string')
     );
 }
 
@@ -417,8 +421,8 @@ let writeQueue = Promise.resolve();
 const UPSERT_SQL = `
     INSERT INTO words (id, original, translate, example, exampleTranslate, level,
                        nextReview, forgetStep, tags, sm2EF, sm2Interval, sm2Reps,
-                       history, addedAt, pos, gender, forms)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       history, addedAt, pos, gender, forms, mnemonic)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
         original = excluded.original, translate = excluded.translate,
         example = excluded.example, exampleTranslate = excluded.exampleTranslate,
@@ -427,7 +431,8 @@ const UPSERT_SQL = `
         sm2EF = excluded.sm2EF, sm2Interval = excluded.sm2Interval,
         sm2Reps = excluded.sm2Reps, history = excluded.history,
         addedAt = excluded.addedAt, pos = excluded.pos,
-        gender = excluded.gender, forms = excluded.forms`;
+        gender = excluded.gender, forms = excluded.forms,
+        mnemonic = excluded.mnemonic`;
 
 function wordParams(w) {
     return [
@@ -448,6 +453,7 @@ function wordParams(w) {
         POS_VALUES.has(w.pos) ? (w.pos || '') : '',
         w.pos === 'noun' ? (w.gender || '') : '',
         JSON.stringify(parseForms(w.forms)),
+        typeof w.mnemonic === 'string' ? w.mnemonic.slice(0, 300) : '',
     ];
 }
 

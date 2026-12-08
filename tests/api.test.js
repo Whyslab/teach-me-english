@@ -762,3 +762,26 @@ test('grammar mistakes are stored for the tutor and validated', async () => {
   assert.deepStrictEqual(list.slice(-2).map(m => [m.original, m.kind, m.expected]), [['hus', 'gender', 'et'], ['bil', 'forms', 'bilen']]);
   assert.ok(list.every(m => typeof m.ts === 'number'));
 });
+
+// Запоминалка пиявки хранится на сервере: иначе после загрузки слово
+// отличалось бы от серверного и отправлялось снова и снова.
+test('a mnemonic is stored and read back; a non-string one is rejected', async () => {
+  await replaceDeck([word({ id: 901, original: 'å glemme', translate: 'забывать', mnemonic: 'Глем — «глаз»: забыл, где глаза' })]);
+  let got = (await request(app).get('/api/words').expect(200)).body.find(w => w.id === 901);
+  assert.equal(got.mnemonic, 'Глем — «глаз»: забыл, где глаза');
+  await replaceDeck([word({ id: 902, original: 'hus', translate: 'дом' })]);
+  got = (await request(app).get('/api/words').expect(200)).body.find(w => w.id === 902);
+  assert.equal(got.mnemonic, '', 'an old word without a mnemonic reads as an empty string');
+  assert.equal(validateWord(word({ mnemonic: 42 })), false);
+  assert.equal(validateWord(word({ mnemonic: 'x'.repeat(5000) })), true, 'long text is cut on write, not rejected');
+  await replaceDeck([word({ id: 903, original: 'bok', translate: 'книга', mnemonic: 'x'.repeat(5000) })]);
+  got = (await request(app).get('/api/words').expect(200)).body.find(w => w.id === 903);
+  assert.equal(got.mnemonic.length, 300);
+});
+
+// Помощь с трудными словами: без ИИ — честный отказ, кривые запросы — 400.
+test('coach endpoints: 400 on a bad card, 503 without AI', async () => {
+  await request(app).post('/api/word/mnemonic').send({}).expect(400);
+  await request(app).post('/api/word/example').send({ word: { original: 'hus' } }).expect(400);
+  await request(app).post('/api/word/mnemonic').send({ word: { original: 'hus', translate: 'дом' } }).expect(503);
+});

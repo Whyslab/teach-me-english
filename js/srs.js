@@ -6,6 +6,13 @@ import { POS, GENDERS, formsFor } from './norsk.js';
 // Через сколько повторить «Не помню».
 export const AGAIN_DELAY_MS = 10 * 60 * 1000;
 
+// «Пиявка» — слово, которое забывают снова и снова: 4 и больше «не помню»
+// в истории. Пока его не вспомнили 3 раза подряд, интервал не больше 3 дней —
+// слово показывается чаще, а в окне слова и после ошибки — запоминалка.
+export const LEECH_LAPSES = 4;
+export const LEECH_CURED_STREAK = 3;
+export const LEECH_MAX_INTERVAL = 3;
+
 // ---------------------------------------------------------------------------
 // SM-2 (как в Anki). quality: 0 — «не помню», 2 — «помню».
 // 1 — «помню, но с ошибкой» (в письме забыл æ ø å), кнопки для него нет.
@@ -88,6 +95,10 @@ export function sm2(word, quality, now = Date.now(), random = Math.random, { eas
         if (quality === 1 || easy) word.sm2Interval = Math.max(1, Math.round(word.sm2Interval * 0.5));
         if (quality === 3 && !easy) word.sm2Interval = Math.round(word.sm2Interval * 1.3);
         word.sm2Interval = fuzzInterval(word.sm2Interval, random);
+        // Пиявка: пока не вспомнили 3 раза подряд (с этим ответом), не дальше 3 дней.
+        if (lapses(word) >= LEECH_LAPSES && streak(word) + 1 < LEECH_CURED_STREAK) {
+            word.sm2Interval = Math.min(word.sm2Interval, LEECH_MAX_INTERVAL);
+        }
 
         word.sm2Reps++;
         word.forgetStep = 0;
@@ -99,6 +110,30 @@ export function sm2(word, quality, now = Date.now(), random = Math.random, { eas
     if (easy && quality > 0) entry.e = 1;
     pushHistory(word, entry);
     return word;
+}
+
+// Сколько последних ответов подряд верные.
+export function streak(word) {
+    const h = word.history || [];
+    let n = 0;
+    for (let i = h.length - 1; i >= 0 && h[i].q > 0; i--) n++;
+    return n;
+}
+
+// Сколько раз слово забыли: «не помню» в истории после первого верного ответа
+// (не знать новое слово при знакомстве — не забыть). Повторы в тот же день не
+// в счёт: в историю пишется только первый ответ дня.
+export function lapses(word) {
+    let known = false, n = 0;
+    for (const h of word.history || []) {
+        if (h.q > 0) known = true;
+        else if (known && !h.r) n++;
+    }
+    return n;
+}
+
+export function isLeech(word) {
+    return lapses(word) >= LEECH_LAPSES && streak(word) < LEECH_CURED_STREAK;
 }
 
 function pushHistory(word, entry) {
@@ -171,6 +206,7 @@ export function normalizeWord(word) {
         pos,
         gender: pos === 'noun' && GENDERS[word.gender] ? word.gender : '',
         forms: normalizeForms(pos, word.forms),
+        mnemonic: typeof word.mnemonic === 'string' ? word.mnemonic.trim().slice(0, 300) : '',
     };
 }
 

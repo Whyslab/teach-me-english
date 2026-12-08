@@ -1,6 +1,7 @@
 // Список слов на главной: фильтры, сортировка, карточки, массовые действия.
 import { state, saveWords, introducedToday } from './store.js';
-import { selectSession, isNew, isHard, normalizeWord } from './srs.js';
+import { selectSession, isNew, isHard, isLeech, lapses, normalizeWord, LEECH_CURED_STREAK } from './srs.js';
+import { requestMnemonic, requestExample } from './coach.js';
 import { escapeHtml, escapeAttr, highlightMatch, plural } from './util.js';
 import { GENDERS, POS, displayWord, formsHtml, lookupUrls } from './norsk.js';
 import { $, showToast, showConfirm, openModal, closeModal, speak } from './ui.js';
@@ -96,7 +97,8 @@ function cardHtml(w, now) {
     const article = w.pos === 'noun' && GENDERS[w.gender]
         ? `<span class="gram-chip g-${w.gender}" title="${GENDERS[w.gender].ru} род">${GENDERS[w.gender].article}</span>`
         : '';
-    const hard = isHard(w) ? '<span class="hard-mark" title="Трудное слово"><svg class="ic"><use href="#i-alert"/></svg></span>' : '';
+    const hard = isLeech(w) ? `<span class="hard-mark leech-mark" title="Пиявка: забыто ${lapses(w)} раз">🩸</span>`
+        : isHard(w) ? '<span class="hard-mark" title="Трудное слово"><svg class="ic"><use href="#i-alert"/></svg></span>' : '';
     const tags = (w.tags || []).map(t => `<span class="word-tag">${escapeHtml(t)}</span>`).join('');
     const id = escapeAttr(w.id);
 
@@ -145,11 +147,14 @@ export function openWord(id) {
             ${gram ? `<div class="wd-gram">${gram}</div>` : ''}
             ${forms ? `<div class="wd-forms forms-labelled">${forms}</div>` : ''}
         </div>
+        ${isLeech(w) ? `<div class="wd-leech">🩸 Пиявка: забыто ${lapses(w)} ${plural(lapses(w), ['раз', 'раза', 'раз'])}. Показывается чаще, пока не вспомнишь ${LEECH_CURED_STREAK} раза подряд.</div>` : ''}
+        <div class="wd-mnemonic" id="wd-mnemonic"${w.mnemonic ? '' : ' hidden'}>💡 ${escapeHtml(w.mnemonic || '')}</div>
         ${w.example ? `<div class="wd-example">
             <div class="ex-no" lang="nb"><span>${escapeHtml(w.example)}</span>
                 <button class="icon-btn sm" data-action="speak-example" data-id="${sid}" aria-label="Прослушать пример"><svg class="ic"><use href="#i-volume"/></svg></button></div>
             ${w.exampleTranslate ? `<div class="ex-ru">${escapeHtml(w.exampleTranslate)}</div>` : ''}
         </div>` : ''}
+        <div id="wd-example-new" class="wd-example-new" hidden></div>
         <div class="wd-stats">
             <div class="wd-stat"><b>${isNew(w) ? 'новое' : `${w.level || 0} / 5`}</b><span>уровень</span></div>
             <div class="wd-stat"><b>${isNew(w) ? '—' : whenText(w.nextReview)}</b><span>повтор</span></div>
@@ -161,6 +166,8 @@ export function openWord(id) {
             <button class="btn btn-ghost" data-action="check-word" data-id="${sid}" title="ИИ проверит перевод и пример, словарь — род и формы">🚩 Сомневаюсь</button>
             <button class="btn btn-ghost" data-action="history-word" data-id="${sid}"><svg class="ic"><use href="#i-clock"/></svg>История</button>
             <button class="btn btn-ghost" data-action="tatoeba-word" data-id="${sid}"><svg class="ic"><use href="#i-book"/></svg>Примеры</button>
+            <button class="btn btn-ghost" data-action="word-mnemonic" data-id="${sid}" title="${w.mnemonic ? 'ИИ придумает другую ассоциацию' : 'ИИ придумает ассоциацию, чтобы слово запомнилось'}">💡 Запоминалка</button>
+            <button class="btn btn-ghost" data-action="word-example" data-id="${sid}" title="ИИ составит новый пример из слов, которые ты уже знаешь">✨ Новый пример</button>
             <a class="btn btn-ghost" href="${escapeAttr(urls.ordbok)}" target="_blank" rel="noopener noreferrer"><svg class="ic"><use href="#i-external"/></svg>Ordbøkene</a>
             <a class="btn btn-ghost" href="${escapeAttr(urls.forvo)}" target="_blank" rel="noopener noreferrer"><svg class="ic"><use href="#i-external"/></svg>Forvo</a>
             <button class="btn btn-ghost danger" data-action="delete-word" data-id="${sid}"><svg class="ic"><use href="#i-trash"/></svg>Удалить</button>
@@ -392,7 +399,80 @@ export function findWord(id) {
 // ---------------------------------------------------------------------------
 // Действия (data-action)
 // ---------------------------------------------------------------------------
+// Запоминалка и новый пример (ИИ). Ответ на старое окно не рисуется: номер запроса.
+let coachRequest = 0;
+let pendingExample = null;   // { id, example, exampleTranslate }
+
+async function askMnemonic(el) {
+    const w = findWord(el.dataset.id);
+    if (!w) return;
+    const my = ++coachRequest;
+    const box = $('wd-body').querySelector('#wd-mnemonic');
+    el.disabled = true;
+    box.hidden = false;
+    box.textContent = '💡 Придумываю… до минуты';
+    try {
+        const text = await requestMnemonic(w);
+        if (my !== coachRequest || !box.isConnected) return;
+        box.textContent = `💡 ${text}`;
+        el.title = 'ИИ придумает другую ассоциацию';
+    } catch (err) {
+        if (my !== coachRequest || !box.isConnected) return;
+        box.textContent = w.mnemonic ? `💡 ${w.mnemonic}` : '';
+        box.hidden = !w.mnemonic;
+        showToast(`Не получилось: ${err.message}`, 'error', 3500);
+    } finally {
+        el.disabled = false;
+    }
+}
+
+async function askExample(el) {
+    const w = findWord(el.dataset.id);
+    if (!w) return;
+    const my = ++coachRequest;
+    const box = $('wd-body').querySelector('#wd-example-new');
+    el.disabled = true;
+    pendingExample = null;
+    box.hidden = false;
+    box.innerHTML = '<div class="wd-wait">Составляю пример из знакомых слов… до минуты</div>';
+    try {
+        const r = await requestExample(w);
+        if (my !== coachRequest || !box.isConnected) return;
+        pendingExample = { id: w.id, ...r };
+        box.innerHTML = `
+            <div class="wd-wait">Новый пример${w.example ? ' — заменит старый, только если возьмёшь' : ''}:</div>
+            <div class="ex-no" lang="nb">${escapeHtml(r.example)}</div>
+            ${r.exampleTranslate ? `<div class="ex-ru">${escapeHtml(r.exampleTranslate)}</div>` : ''}
+            <div class="buttons-row">
+                <button class="btn btn-primary btn-sm" data-action="word-example-apply">Взять</button>
+                <button class="btn btn-ghost btn-sm" data-action="word-example-more" data-id="${escapeAttr(w.id)}">Другой</button>
+                <button class="btn btn-ghost btn-sm" data-action="word-example-cancel">Оставить ${w.example ? 'старый' : 'без примера'}</button>
+            </div>`;
+    } catch (err) {
+        if (my !== coachRequest || !box.isConnected) return;
+        box.hidden = true;
+        showToast(`Не получилось: ${err.message}`, 'error', 3500);
+    } finally {
+        el.disabled = false;
+    }
+}
+
 export const listActions = {
+    'word-mnemonic'(el) { askMnemonic(el); },
+    'word-example'(el) { askExample(el); },
+    'word-example-more'(el) { askExample(el); },
+    'word-example-cancel'() { pendingExample = null; $('wd-body').querySelector('#wd-example-new').hidden = true; },
+    'word-example-apply'() {
+        const p = pendingExample;
+        const w = p && findWord(p.id);
+        if (!w) return;
+        Object.assign(w, normalizeWord({ ...w, example: p.example, exampleTranslate: p.exampleTranslate }));
+        saveWords();
+        pendingExample = null;
+        showToast('Пример обновлён', 'success', 1800);
+        openWord(w.id);
+        renderList();
+    },
     'card'(el) {
         const id = Number(el.dataset.id);
         if (view.bulk) {

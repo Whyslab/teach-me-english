@@ -53,7 +53,7 @@ const deps = { fetch: (...args) => fetch(...args) };
 
 // Спрашивает модели по очереди, пока одна не вернёт разбираемый JSON,
 // прошедший check. Возвращает { data, model } или бросает последнюю ошибку.
-async function ask(models, content, check, { maxTokens = 2500 } = {}) {
+async function ask(models, content, check, { maxTokens = 2500, temperature = 0.1 } = {}) {
     const key = readKey();
     if (!key) throw new Error('ИИ не настроен');
     const deadline = Date.now() + config.budgetMs;
@@ -65,7 +65,7 @@ async function ask(models, content, check, { maxTokens = 2500 } = {}) {
             const res = await deps.fetch(`${config.url}/v1/chat/completions`, {
                 method: 'POST',
                 headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ model, temperature: 0.1, max_tokens: maxTokens, messages: [{ role: 'user', content }] }),
+                body: JSON.stringify({ model, temperature, max_tokens: maxTokens, messages: [{ role: 'user', content }] }),
                 signal: AbortSignal.timeout(Math.min(config.timeoutMs, left)),
             });
             if (!res.ok) throw new Error(`${model}: HTTP ${res.status}`);

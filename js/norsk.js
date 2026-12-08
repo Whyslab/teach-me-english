@@ -280,24 +280,27 @@ export function checkAnswer(input, expected, { norwegian = false, typos = false 
 //   missing — слово пропущено;   extra — лишнее слово (только given).
 // status: correct — всё ok; almost — есть только letters/typo; иначе wrong.
 // ---------------------------------------------------------------------------
+// Слова фразы: знаки по краям срезаются (и типографские кавычки — iOS ставит
+// “ ” сама); тире и прочие «слова» без букв и цифр не в счёт — реплику
+// «— Unnskyld!» не надо набирать с длинным тире.
 const phraseTokens = (text) => String(text || '').trim().split(/\s+/)
-    .map(w => w.replace(/^[«"'(\[¿¡]+|[.,!?:;…»"')\]]+$/gu, ''))
-    .filter(Boolean);
+    .map(w => w.replace(/^[«"'“”‘’„(\[¿¡,.:;]+|[.,!?:;…»"'“”‘’)\]]+$/gu, ''))
+    .filter(w => /[\p{L}\p{N}]/u.test(w));
 
 function tokenMatch(given, expected) {
-    if (given.toLowerCase() === expected.toLowerCase()) return 'ok';
-    const r = checkAnswer(given, expected, { norwegian: false, typos: false });
-    if (r === 'correct') return 'ok';
-    const fold = (x) => foldNorwegian(normalizeAnswer(x));
-    if (fold(given) === fold(expected)) return 'letters';
     const g = normalizeAnswer(given), e = normalizeAnswer(expected);
-    if (e.length >= 6 && oneEdit(g, e)) return 'typo';
+    if (g === e) return 'ok';
+    if (foldNorwegian(g) === foldNorwegian(e)) return 'letters';
+    // Опечатка — только не в окончании: bilen/bilene, kjøpe/kjøper — это
+    // грамматика, её и проверяет диктант (как huset/husen в «Формах»).
+    if (e.length >= 6 && oneEdit(g, e) && g.slice(-2) === e.slice(-2)) return 'typo';
     return null;
 }
 
 export function diffSentence(input, expected) {
-    const given = phraseTokens(input);
     const want = phraseTokens(expected);
+    // Случайно вставленный большой текст не должен подвесить вкладку (таблица n·m).
+    const given = phraseTokens(input).slice(0, want.length * 3 + 10);
     const n = given.length, m = want.length;
     // Таблица НОП: L[i][j] — длина для given[i..], want[j..].
     const L = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));

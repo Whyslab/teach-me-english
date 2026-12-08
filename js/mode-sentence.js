@@ -136,7 +136,8 @@ export function revealPhrase(diff) {
     const html = diff.parts.map(p => {
         const cls = PART_CLASS[p.kind];
         const title = PART_TITLE[p.kind] ? ` title="${PART_TITLE[p.kind]}"` : '';
-        if (p.kind === 'wrong') return `<span class="${cls}"${title}><s>${escapeHtml(p.given)}</s> <b>${escapeHtml(p.expected)}</b></span>`;
+        // «Почти» — тоже с образцом: на телефоне подсказки title не видно.
+        if (p.kind === 'wrong' || p.kind === 'letters' || p.kind === 'typo') return `<span class="${cls}"${title}><s>${escapeHtml(p.given)}</s> <b>${escapeHtml(p.expected)}</b></span>`;
         if (p.kind === 'extra') return `<span class="${cls}"${title}><s>${escapeHtml(p.given)}</s></span>`;
         if (p.kind === 'missing') return `<span class="${cls}"${title}>${escapeHtml(p.expected)}</span>`;
         return `<span class="${cls}"${title}>${escapeHtml(p.kind === 'ok' ? p.expected : p.given)}</span>`;

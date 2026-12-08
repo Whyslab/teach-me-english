@@ -7,7 +7,7 @@
 //   остальные (знакомство, закрепление, повтор после ошибки) — практика.
 import { shuffle } from './util.js';
 import { GENDERS, formsFor, makeCloze, orderTokens, sameOrder } from './norsk.js';
-import { isNew } from './srs.js';
+import { isNew, streak } from './srs.js';
 
 // Сколько «очков» слов берёт урок: повторение — 1, новое слово — 2
 // (знакомство + задание). Вместе с закреплениями выходит 10–15 заданий, 3–5 минут.
@@ -18,15 +18,10 @@ export const LESSON_MAX = 15;
 // Лёгкие задания: выбрать из вариантов. В расписании весят меньше (sm2 easy).
 export const EASY_MODES = ['quiz'];
 
-// Сколько последних ответов подряд верные. По этой серии, а не по уровню,
-// выбирается трудность: уровень 3 — это интервал от 6 дней, до него недели,
-// и первые уроки состояли бы из одного узнавания.
-export function streak(word) {
-    const h = word.history || [];
-    let n = 0;
-    for (let i = h.length - 1; i >= 0 && h[i].q > 0; i--) n++;
-    return n;
-}
+// Серия верных ответов (srs.js). По ней, а не по уровню, выбирается трудность:
+// уровень 3 — это интервал от 6 дней, до него недели, и первые уроки
+// состояли бы из одного узнавания.
+export { streak };
 
 // Хватает ли разных переводов, чтобы дать 4 варианта.
 export function canQuiz(words) {
@@ -79,13 +74,15 @@ function clozeItem(word) {
 // труднее — так сложность растёт и внутри одного урока. Грамматика (род,
 // формы) — только для слов, которые уже узнаются. Если у слова нет примера
 // или форм, берётся то, что есть; нечего дать — null.
-export function followUp(item, { random = Math.random } = {}) {
+export function followUp(item, { random = Math.random, audio = true } = {}) {
     const w = item.word;
     if (item.mode === 'quiz') return { mode: 'write-no-ru', word: w };
     const options = [];
     if (item.mode === 'cards' || item.mode === 'write-no-ru') options.push(() => ({ mode: 'write-ru-no', word: w }));
     if (w.pos === 'noun' && GENDERS[w.gender]) options.push(() => ({ mode: 'gender', word: w }));
-    options.push(() => clozeItem(w), () => orderItem(w), () => formsItem(w, random), () => phraseItem(w));
+    options.push(() => clozeItem(w), () => orderItem(w), () => formsItem(w, random));
+    // Диктант фразы — только со звуком.
+    if (audio) options.push(() => phraseItem(w));
     for (const make of shuffle(options)) {
         const it = make();
         if (it) return it;

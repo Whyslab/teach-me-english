@@ -301,6 +301,18 @@ test('diffSentence: exact up to case and punctuation, empty, missing, extra, wro
     assert.equal(r.status, 'almost'); assert.equal(kinds(r), 'ok ok ok letters letters');
     r = diffSentence('Hun liker frokst', 'Hun liker frokost.');
     assert.equal(r.status, 'almost'); assert.equal(r.parts[2].kind, 'typo');
+    // Окончание — не опечатка: это грамматика (bilen/bilene, kjøpe/kjøper).
+    assert.equal(diffSentence('Jeg ser bilen', 'Jeg ser bilene.').status, 'wrong');
+    assert.equal(diffSentence('Vi kjøpe brød', 'Vi kjøper brød.').status, 'wrong');
+    // Тире реплики набирать не нужно; типографские кавычки = обычные.
+    assert.equal(diffSentence('Unnskyld! Det gjør ingenting.', '— Unnskyld! — Det gjør ingenting.').status, 'correct');
+    assert.equal(diffSentence('Hei "Ola"', 'Hei “Ola”').status, 'correct');
+    // «og/eller» — одно слово, «og» — не оно.
+    assert.equal(diffSentence('te og kaffe', 'te og/eller kaffe').status, 'wrong');
+    // Огромная вставка не подвешивает: ответ быстро.
+    const t0 = Date.now();
+    assert.equal(diffSentence('ord '.repeat(200000), S).status, 'wrong');
+    assert.ok(Date.now() - t0 < 1000, `${Date.now() - t0} ms`);
     // «å» из двух кодов (a + кружок) — та же буква.
     assert.equal(diffSentence('Vi går pa\u030A tur', 'Vi går på tur.').status, 'correct');
     const { checkAnswer } = await load('norsk.js');
@@ -784,6 +796,56 @@ test('a lesson stays within its budget and never starts empty', async () => {
     assert.equal(items.length, LESSON_BUDGET);
     assert.equal(buildLesson([], many).items.length, 0);
     assert.equal(buildLesson(many.slice(0, 1), many, { budget: 1 }).words, 1, 'at least one word even over budget');
+});
+
+// Пиявки: свойства подсчёта и предела интервала.
+test('lapses: forgetting after a success counts; not knowing a new word and same-day repeats do not', async () => {
+    const { lapses, isLeech } = await load('srs.js');
+    const h = (...qs) => ({ history: qs.map((q, i) => (typeof q === 'object' ? q : { ts: i, q })) });
+    assert.equal(lapses(h(0, 0, 2)), 0, 'not knowing a new word is not forgetting');
+    assert.equal(lapses(h(0, 2, 0, 2, 0, { ts: 9, q: 2, r: 1 }, 0)), 3);
+    assert.equal(lapses(h()), 0);
+    assert.equal(lapses({}), 0);
+    // Четыре забывания — пиявка, пока не вспомнил 3 раза подряд.
+    const leech = h(2, 0, 2, 0, 2, 0, 2, 0);
+    assert.equal(isLeech(leech), true);
+    assert.equal(isLeech(h(2, 0, 2, 0, 2, 0, 2, 0, 2, 2)), true, 'two in a row — still');
+    assert.equal(isLeech(h(2, 0, 2, 0, 2, 0, 2, 0, 2, 2, 2)), false, 'three in a row — cured');
+    assert.equal(isLeech(h(2, 0, 2, 0, 2, 0)), false, 'three lapses — not yet');
+});
+
+test('a leech is scheduled at most 3 days ahead until the third correct answer in a row', async () => {
+    const { sm2, LEECH_MAX_INTERVAL, levelFromInterval } = await load('srs.js');
+    const DAY = 86400000;
+    const leech = (tail) => ({ id: 1, sm2Reps: 3, sm2EF: 2.5, sm2Interval: 20, level: 3, nextReview: 0,
+        history: [2, 0, 2, 0, 2, 0, 2, 0, ...tail].map((q, i) => ({ ts: i * DAY, q, ef: 2.5 })) });
+    const now = 100 * DAY;
+    const fixed = () => 0.5;
+    let w = sm2(leech([]), 2, now, fixed);
+    assert.ok(w.sm2Interval <= LEECH_MAX_INTERVAL && w.nextReview <= now + LEECH_MAX_INTERVAL * DAY, `interval ${w.sm2Interval}`);
+    assert.equal(w.level, levelFromInterval(w.sm2Interval), 'the level follows the capped interval');
+    w = sm2(leech([2, 2]), 2, now, fixed);
+    assert.ok(w.sm2Interval > LEECH_MAX_INTERVAL, 'the third in a row is not capped');
+    const plain = { id: 2, sm2Reps: 3, sm2EF: 2.5, sm2Interval: 20, history: [{ ts: 0, q: 2, ef: 2.5 }] };
+    assert.ok(sm2(plain, 2, now, fixed).sm2Interval > LEECH_MAX_INTERVAL, 'an ordinary word is not capped');
+});
+
+test('normalizeWord keeps a mnemonic as text, at most 300 characters', async () => {
+    const { normalizeWord } = await load('srs.js');
+    assert.equal(normalizeWord({ id: 1, original: 'a', translate: 'b', mnemonic: '  связь  ' }).mnemonic, 'связь');
+    assert.equal(normalizeWord({ id: 1, original: 'a', translate: 'b', mnemonic: { x: 1 } }).mnemonic, '');
+    assert.equal(normalizeWord({ id: 1, original: 'a', translate: 'b' }).mnemonic, '');
+    assert.equal(normalizeWord({ id: 1, original: 'a', translate: 'b', mnemonic: 'я'.repeat(400) }).mnemonic.length, 300);
+});
+
+test('a phrase follow-up needs sound', async () => {
+    const { followUp } = await load('lesson.js');
+    const w = { id: 1, original: 'et hus', translate: 'дом', example: 'Huset er stort.', history: [{ q: 2 }, { q: 2 }], sm2Reps: 2 };
+    const modes = new Set();
+    for (let i = 0; i < 200; i++) modes.add(followUp({ mode: 'write-no-ru', word: w, primary: true }, { audio: false })?.mode);
+    assert.ok(!modes.has('phrase'), [...modes].join());
+    for (let i = 0; i < 200; i++) modes.add(followUp({ mode: 'write-no-ru', word: w, primary: true })?.mode);
+    assert.ok(modes.has('phrase'), 'with sound it does come up');
 });
 
 test('lessonSize counts the same words as buildLesson, tasks within LESSON_MAX', async () => {

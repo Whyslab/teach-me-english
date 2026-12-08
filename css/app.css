@@ -1163,12 +1163,20 @@ body { font-weight: 600; }
    (рядом — как надо), пропущенное — в пунктирной рамке, «почти» — волнистое
    подчёркивание; у каждого слова есть подсказка title. */
 .phrase-diff { font-size: 20px; line-height: 2; font-weight: 700; overflow-wrap: anywhere; }
-.phrase-diff > span { white-space: nowrap; }
+.phrase-diff > span { display: inline-block; max-width: 100%; }
 /* Верные слова — обычным цветом: глаз сразу находит исправления. */
 .phrase-diff .p-ok { color: var(--d-text, var(--text)); }
-.phrase-diff .p-near { color: var(--amber); text-decoration: underline wavy; text-underline-offset: 5px; }
-.phrase-diff .p-bad b, .phrase-diff .p-miss { color: var(--d-green-text, var(--green)); background: var(--d-green-bg, rgb(52 195 143 / .15)); border-radius: 8px; padding: 0 6px; }
+.phrase-diff .p-near s { color: var(--amber); text-decoration: line-through wavy; }
+.phrase-diff :is(.p-bad, .p-near) b, .phrase-diff .p-miss { color: var(--d-green-text, var(--green)); background: var(--d-green-bg, rgb(52 195 143 / .15)); border-radius: 8px; padding: 0 6px; }
 .phrase-diff .p-bad s, .phrase-diff .p-extra s { color: var(--d-red-text, var(--red)); font-weight: 600; }
 .phrase-diff .p-miss { outline: 2px dashed currentColor; outline-offset: -2px; }
 #training-section[data-mode="phrase"] #phrase-result { margin-top: 4px; }
 #tr-prompt .prompt-label.kbd-hint { text-align: inherit; font-size: inherit; }
+
+/* Запоминалка под ответом и в окне слова. */
+.tr-mnemonic { font-size: 14px; font-weight: 600; line-height: 1.35; color: var(--d-text, var(--text)); max-width: 52ch; }
+.wd-leech { font-size: 13px; color: var(--amber); font-weight: 600; }
+.wd-mnemonic { font-size: 14px; line-height: 1.4; background: var(--bg-2); border-radius: var(--r-md); padding: 10px 12px; }
+.wd-example-new { border: 2px dashed var(--border-hi); border-radius: var(--r-md); padding: 10px 12px; display: grid; gap: 6px; }
+.wd-example-new .buttons-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.wd-wait { font-size: 13px; color: var(--text-3); }

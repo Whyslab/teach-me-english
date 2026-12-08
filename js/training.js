@@ -2,7 +2,8 @@
 // клавиатура. Сами режимы — в mode-card.js, mode-choice.js, mode-drill.js;
 // состояние — в session.js.
 import { state, saveWords, saveSettings, introducedToday } from './store.js';
-import { sm2, selectSession, practiceQueue, isHard } from './srs.js';
+import { sm2, selectSession, practiceQueue, isHard, isLeech } from './srs.js';
+import { autoMnemonic } from './coach.js';
 import { displayWord, checkAnswer, normalizeAnswer, diffSentence, grammarHint, GENDERS } from './norsk.js';
 import { $, showToast, playSound, speak, stopSpeech, prefetchSpeech } from './ui.js';
 import {
@@ -202,6 +203,7 @@ function render() {
     show('tr-next-btn', (noGrades && t.checked !== null) || (isChoice && t.answered) || (t.mode === 'order' && t.checked !== null) || t.mode === 'intro');
     show('tr-back-btn', t.undo.length > 0);
     $('tr-feedback').textContent = '';
+    $('tr-mnemonic').hidden = true;
     $('tr-feedback').className = 'tr-feedback';
     document.querySelectorAll('#tr-grades .grade-btn.suggested').forEach(b => b.classList.remove('suggested'));
 
@@ -285,8 +287,22 @@ export function flip() {
     if (t.flipped) {
         playSound('flip');
         if (!state.settings.autoSpeak) speak(displayWord(word()));
+        if (isLeech(word())) showMnemonic(word());
     }
     renderLinks(word());
+}
+
+// Запоминалка под ответом: после ошибки — для любого слова, где она есть;
+// у пиявки без запоминалки — просим ИИ в фоне и показываем, если слово ещё на экране.
+function showMnemonic(w) {
+    const el = $('tr-mnemonic');
+    if (!el) return;
+    if (w.mnemonic) {
+        el.textContent = `💡 ${w.mnemonic}`;
+        el.hidden = false;
+    } else if (isLeech(w)) {
+        autoMnemonic(w, () => { if (t.active && word() === w) showMnemonic(w); });
+    }
 }
 
 // Итог диктанта фразы в тех же словах, что у слова: «почти» — это letters/typo.
@@ -342,6 +358,7 @@ export function checkWritten() {
     } else {
         fb.textContent = `Правильно: ${shown}`;
         fb.className = 'tr-feedback bad';
+        showMnemonic(w);
         if (t.mode === 'forms') grammarMistake(w, 'forms', t.current.key, input.value, expected);
     }
 
@@ -409,6 +426,7 @@ function choose(index) {
     const fb = $('tr-feedback');
     fb.textContent = feedback;
     fb.className = `tr-feedback ${ok ? 'ok' : 'bad'}`;
+    if (!ok) showMnemonic(w);
     if (t.mode === 'gender' && !ok) {
         grammarMistake(w, 'gender', '', GENDERS[t.options[index]]?.article || '', GENDERS[w.gender]?.article || '');
     }
@@ -458,6 +476,7 @@ function checkOrder() {
     tally(ok, w);
     renderStats();
     playSound(ok ? 'correct' : 'wrong');
+    if (!ok) showMnemonic(w);
     if (ok) t.queue.shift(); else requeue(t.current);
     renderOrder();
     const fb = $('tr-feedback');
@@ -497,7 +516,7 @@ function grammarMistake(w, kind, key, given, expected) {
 function addFollowUp(item, ok) {
     if (!t.lesson || !ok || !item?.primary || item.retry) return;
     if (t.correct + t.wrong + t.queue.length >= LESSON_MAX) return;
-    const extra = followUp(item);
+    const extra = followUp(item, { audio: !state.settings.muted });
     if (!extra) return;
     const pos = Math.min(t.queue.length, 2 + Math.floor(Math.random() * 2));
     t.queue.splice(pos, 0, extra);
@@ -632,7 +651,10 @@ export const trainingActions = {
     'start-cloze'() { startTraining({ mode: 'cloze' }); },
     'start-listen'() { startTraining({ mode: 'listen' }); },
     'start-order'() { startTraining({ mode: 'order' }); },
-    'start-phrase'() { startTraining({ mode: 'phrase' }); },
+    'start-phrase'() {
+        if (state.settings.muted) { showToast('Диктанту нужен звук — включи его кнопкой 🔊 вверху', 'info', 3500); return; }
+        startTraining({ mode: 'phrase' });
+    },
     'tr-pick'(el) { pick(Number(el.dataset.index)); },
     'tr-unpick'(el) { unpick(Number(el.dataset.index)); },
     'stop-training'() { stopTraining(); },
