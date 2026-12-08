@@ -20,7 +20,15 @@ process.env.TTS_CACHE_DIR = path.join(TTS_DIR, 'cache');
 process.env.FAKE_PIPER_LOG = path.join(TTS_DIR, 'calls.log');
 
 const request = require('supertest');
-const { app, db, validateWord } = require('../server.js');
+const { app, db, validateWord, hostAllowed } = require('../server.js');
+
+// Весь словарь целиком — как раньше делал удалённый POST /api/sync: удалить
+// лишнее и записать переданное одним пакетом.
+async function replaceDeck(words) {
+  const ids = (await request(app).get('/api/words').expect(200)).body.map(w => w.id);
+  return request(app).post('/api/words/batch')
+    .send({ upserts: words, deletes: ids.filter(id => !words.some(w => w.id === id)) }).expect(200);
+}
 
 test.after(() => {
   for (const suffix of ['', '-wal', '-shm']) {
@@ -55,6 +63,14 @@ test('every file the service worker precaches is actually served', async () => {
   for (const url of list) await request(app).get(url).expect(200);
 });
 
+test('a foreign Host (DNS rebinding) is refused; own names pass', async () => {
+  await request(app).get('/api/words').set('Host', 'evil.example').expect(421);
+  await request(app).post('/api/words/batch').set('Host', 'evil.example:3000').send({ deletes: [1] }).expect(421);
+  await request(app).get('/api/words').set('Host', 'arch-laptop.tailf50474.ts.net:5443').expect(200);
+  for (const h of ['localhost:3000', '127.0.0.1', '[::1]:3000', 'arch-laptop.tailf50474.ts.net']) assert.ok(hostAllowed(h), h);
+  for (const h of ['ts.net.evil.example', 'evil-ts.net', '', 'localhost.evil.example']) assert.ok(!hostAllowed(h), h);
+});
+
 test('GET /sw.js version is stable between requests', async () => {
   const a = (await request(app).get('/sw.js')).text.match(/norsk-([0-9a-f]{12})/)[1];
   const b = (await request(app).get('/sw.js')).text.match(/norsk-([0-9a-f]{12})/)[1];
@@ -65,11 +81,11 @@ test('GET /sw.js version is stable between requests', async () => {
 // Инкрементальная синхронизация
 // ---------------------------------------------------------------------------
 test('POST /api/words/batch inserts, updates and deletes individual words', async () => {
-  await request(app).post('/api/sync').send([
+  await replaceDeck([
     { id: 501, original: 'hus', translate: 'дом' },
     { id: 502, original: 'bok', translate: 'книга' },
     { id: 503, original: 'katt', translate: 'кот' },
-  ]).expect(200);
+  ]);
 
   const res = await request(app).post('/api/words/batch').send({
     upserts: [
@@ -267,30 +283,24 @@ test('GET /api/words returns an array', async () => {
   assert.ok(Array.isArray(res.body));
 });
 
-test('POST /api/sync rejects a non-array body', async () => {
-  await request(app).post('/api/sync').send({ not: 'an array' }).expect(400);
+test('POST /api/sync is gone: an empty list there can no longer wipe the deck', async () => {
+  await replaceDeck([{ id: 1, original: 'katt', translate: 'кот' }]);
+  await request(app).post('/api/sync').send([]).expect(404);
+  const words = (await request(app).get('/api/words').expect(200)).body;
+  assert.deepStrictEqual(words.map(w => w.id), [1]);
 });
 
-test('POST /api/sync accepts words without tags', async () => {
+test('POST /api/words/batch accepts words without tags and rejects a malformed one', async () => {
   // The end-to-end form of the regression above.
-  await request(app)
-    .post('/api/sync')
-    .send([{ id: 1, original: 'katt', translate: 'кот' }])
-    .expect(200);
+  await request(app).post('/api/words/batch').send({ upserts: [{ id: 1, original: 'katt', translate: 'кот' }] }).expect(200);
+  await request(app).post('/api/words/batch').send({ upserts: [{ id: 'not-a-number', original: 'katt', translate: 'кот' }] }).expect(400);
 });
 
-test('POST /api/sync rejects a malformed word', async () => {
-  await request(app)
-    .post('/api/sync')
-    .send([{ id: 'not-a-number', original: 'katt', translate: 'кот' }])
-    .expect(400);
-});
-
-test('POST /api/sync round-trips a word', async () => {
+test('a word round-trips a word', async () => {
   const deck = [
     { id: 10, original: 'rev', translate: 'лиса', level: 2, tags: ['animals'] },
   ];
-  await request(app).post('/api/sync').send(deck).expect(200);
+  await replaceDeck(deck);
 
   const res = await request(app).get('/api/words').expect(200);
   const saved = res.body.find(w => w.id === 10);
@@ -301,10 +311,7 @@ test('POST /api/sync round-trips a word', async () => {
 });
 
 test('GET /api/words normalises tags into an array', async () => {
-  await request(app)
-    .post('/api/sync')
-    .send([{ id: 11, original: 'ugle', translate: 'сова' }])
-    .expect(200);
+  await replaceDeck([{ id: 11, original: 'ugle', translate: 'сова' }]);
 
   const res = await request(app).get('/api/words').expect(200);
   const saved = res.body.find(w => w.id === 11);
@@ -369,13 +376,13 @@ test('the timer and register endpoints are gone', async () => {
     await request(app).post('/api/register').expect(404);
 });
 
-test('POST /api/sync round-trips gender and forms', async () => {
-    await request(app).post('/api/sync').send([
+test('a word round-trips gender and forms', async () => {
+    await replaceDeck([
         { id: 30, original: 'bok', translate: 'книга', pos: 'noun', gender: 'f',
           forms: { defSg: 'boka', indefPl: 'bøker', defPl: 'bøkene', junk: 'x' } },
         { id: 31, original: 'å gå', translate: 'идти', pos: 'verb', gender: 'n',
           forms: { present: 'går', past: 'gikk', perfect: 'har gått' } },
-    ]).expect(200);
+    ]);
     const res = await request(app).get('/api/words').expect(200);
     const bok = res.body.find(w => w.id === 30);
     assert.equal(bok.pos, 'noun');
@@ -404,12 +411,12 @@ test('the photo endpoint is gone', async () => {
 // /api/sync не сохранял sm2EF/sm2Interval/sm2Reps/history, и при следующей
 // загрузке интервалы всех слов откатывались к началу.
 // ---------------------------------------------------------------------------
-test('POST /api/sync round-trips the SM-2 state and answer history', async () => {
+test('a word round-trips the SM-2 state and answer history', async () => {
     const history = [{ ts: 1700000000000, q: 2, ef: 2.5 }, { ts: 1700000500000, q: 3, ef: 2.6 }];
-    await request(app).post('/api/sync').send([{
+    await replaceDeck([{
         id: 20, original: 'hus', translate: 'дом', level: 3,
         sm2EF: 2.36, sm2Interval: 15, sm2Reps: 4, history, addedAt: 1690000000000
-    }]).expect(200);
+    }]);
 
     const res = await request(app).get('/api/words').expect(200);
     const saved = res.body.find(w => w.id === 20);
@@ -430,12 +437,13 @@ test('GET /api/words does not leak legacy video/photo columns', async () => {
     }
 });
 
-test('concurrent syncs do not collide on the transaction', async () => {
-    const decks = [1, 2, 3, 4].map(n => [{ id: 100 + n, original: `ord${n}`, translate: `слово${n}` }]);
-    const results = await Promise.all(decks.map(d => request(app).post('/api/sync').send(d)));
+test('concurrent batches do not collide on the transaction', async () => {
+    await replaceDeck([]);
+    const results = await Promise.all([1, 2, 3, 4].map(n => request(app).post('/api/words/batch')
+        .send({ upserts: [{ id: 100 + n, original: `ord${n}`, translate: `слово${n}` }] })));
     for (const r of results) assert.equal(r.status, 200);
     const res = await request(app).get('/api/words').expect(200);
-    assert.equal(res.body.length, 1, 'the last sync wins and leaves exactly one word');
+    assert.deepStrictEqual(res.body.map(w => w.id).sort(), [101, 102, 103, 104]);
 });
 
 test('validateWord: null and non-objects are rejected, not thrown on', () => {

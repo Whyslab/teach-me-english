@@ -9,7 +9,6 @@ import {
     setWriteErrorHandler, hasPendingSync, beaconPayload, stateBeaconPayload, replaceActivity, refreshFromServer,
 } from './store.js';
 import { normalizeWord } from './srs.js';
-import { stripParticle } from './norsk.js';
 import { plural, escapeHtml } from './util.js';
 import { $, showToast, showConfirm, openModal, closeModal, topModal, initSpeech, speak } from './ui.js';
 import { applyTheme, setTheme } from './themes.js';
@@ -270,7 +269,6 @@ const actions = {
     'history-word'(el) { showWordHistory(el.dataset.id); },
     'open-stats'() { closeModal('settings-modal'); showForgettingStats(); },
     'open-help'() { closeModal('settings-modal'); openModal('help-modal'); },
-    'open-theme'() { openSettings(); },
     'set-theme'(el) { setTheme(el.dataset.theme); renderStats(); },
     'open-settings'() { openSettings(); },
     'save-settings'() { saveSettingsForm(); },

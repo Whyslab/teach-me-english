@@ -78,7 +78,6 @@ export function startTraining({ mode = 'cards', source = 'due' } = {}) {
         return;
     }
 
-    clearTimeout(t.autoNext);
     Object.assign(t, {
         active: true, mode, source, practice, lesson, quizOk: canQuiz(state.words), queue, current: null,
         correct: 0, wrong: 0, combo: 0, mistakes: new Map(), startedAt: Date.now(), undo: [],
@@ -97,7 +96,6 @@ export function stopTraining() {
     t.active = false;
     // Иначе автопереход из «угадай» срабатывал уже в следующей тренировке
     // и пропускал её первый вопрос.
-    clearTimeout(t.autoNext);
     stopSpeech();
     document.body.classList.remove('training-mode');
     $('training-section').hidden = true;
@@ -481,7 +479,6 @@ function addFollowUp(item, ok) {
 }
 
 function advance() {
-    clearTimeout(t.autoNext);
     if (!t.active) return;
     // Знакомство с новым словом ответа не ждёт: «Дальше» просто снимает его.
     if (t.mode === 'intro' && t.queue[0] === t.current) t.queue.shift();
@@ -491,7 +488,6 @@ function advance() {
 export function undoLast() {
     const s = t.undo.pop();
     if (!s) return;
-    clearTimeout(t.autoNext);
     restore(s);
     saveWords();
     next();

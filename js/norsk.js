@@ -265,10 +265,6 @@ export function checkAnswer(input, expected, { norwegian = false, typos = false 
     return 'wrong';
 }
 
-export function isSpellingMatch(input, expected, opts) {
-    return checkAnswer(input, expected, opts) === 'correct';
-}
-
 // Род: для женского рода в букмоле допустим и «en» (en jente = ei jente).
 export function checkGender(chosen, gender) {
     if (chosen === gender) return 'correct';

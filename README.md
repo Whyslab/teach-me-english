@@ -166,7 +166,6 @@ journalctl --user -u teach-me-norwegian -f
 
 ## 📋 Project documents
 
-* [docs/AUDIT.md](docs/AUDIT.md) — code audit: what was broken and what was fixed (in Russian).
 * [docs/ROADMAP.md](docs/ROADMAP.md) — what to add, remove and optimise next (in Russian).
 
 ## ⚠️ Known rough edges

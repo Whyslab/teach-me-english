@@ -190,8 +190,6 @@ export async function initSpeech() {
     return serverTts;
 }
 
-export function hasNeuralVoice() { return serverTts === true; }
-
 // Готовит звук заранее (например, следующей карточки), чтобы он играл сразу.
 const prefetched = new Set();
 export function prefetchSpeech(text) {

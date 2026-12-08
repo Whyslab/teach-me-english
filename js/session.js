@@ -64,7 +64,6 @@ export const t = {
     startedAt: 0,
     undo: [],
     options: [],
-    autoNext: null,
 };
 
 // Ввод без оценки по SM-2: упражнения, а также письмо и диктант в практике.

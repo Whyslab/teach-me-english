@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════
-// SERVICE WORKER — Лёгкий Словарь · Norsk PWA
+// SERVICE WORKER — Norsk · тренажёр слов
 // Стратегия: Cache First для статики, Network First для API
 // ═══════════════════════════════════════════════════
 
@@ -52,12 +52,6 @@ self.addEventListener('fetch', event => {
     // с immutable), а частичные ответы 206 в Cache Storage не кладутся.
     if (url.pathname.startsWith('/api/')) return;
 
-    // Google Fonts — Cache First (долгоживущие)
-    if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {
-        event.respondWith(cacheFirst(request, CACHE_DYNAMIC));
-        return;
-    }
-
     // Чужие домены (автоперевод MyMemory и т.п.) не трогаем. Раньше они попадали
     // в stale-while-revalidate ниже: ответы переводчика оседали в статическом
     // кеше навсегда, а при ошибке сети подменялись на 503.
@@ -65,58 +59,28 @@ self.addEventListener('fetch', event => {
 
     // Всё остальное (HTML, JS, иконки) — Cache First, обновляем в фоне
     if (request.method === 'GET') {
-        event.respondWith(staleWhileRevalidate(request));
+        event.respondWith(staleWhileRevalidate(event));
         return;
     }
 });
 
 // ── Стратегии ────────────────────────────────────────
 
-// Cache First: отдаём из кеша, если нет — идём в сеть
-async function cacheFirst(request, cacheName = CACHE_STATIC) {
-    const cached = await caches.match(request);
-    if (cached) return cached;
-    try {
-        const response = await fetch(request);
-        if (response.ok) {
-            const cache = await caches.open(cacheName);
-            cache.put(request, response.clone());
-        }
-        return response;
-    } catch {
-        return new Response('Нет соединения', { status: 503 });
-    }
-}
-
 // Stale While Revalidate: отдаём кеш мгновенно, обновляем в фоне
-async function staleWhileRevalidate(request) {
+async function staleWhileRevalidate(event) {
+    const { request } = event;
     const cache = await caches.open(CACHE_STATIC);
-    const cached = await cache.match(request);
+    // Ярлык /?action=train офлайн должен найти закешированную «/».
+    const cached = await cache.match(request, { ignoreSearch: request.mode === 'navigate' });
 
     const fetchPromise = fetch(request)
-        .then(response => {
-            if (response.ok) cache.put(request, response.clone());
+        .then(async response => {
+            if (response.ok) await cache.put(request, response.clone());
             return response;
         })
         .catch(() => null);
+    // Иначе браузер может остановить SW раньше, чем свежая копия ляжет в кеш.
+    event.waitUntil(fetchPromise);
 
     return cached || await fetchPromise || new Response('Offline', { status: 503 });
 }
-
-// ── Push уведомления (будущее) ───────────────────────
-self.addEventListener('push', event => {
-    if (!event.data) return;
-    const data = event.data.json();
-    self.registration.showNotification(data.title || 'Лёгкий Словарь · Norsk', {
-        body: data.body || 'Tid for repetisjon! Время повторить слова.',
-        icon: '/icon-192.png',
-        badge: '/icon-96.png',
-        tag: 'review-reminder',
-        renotify: true,
-    });
-});
-
-self.addEventListener('notificationclick', event => {
-    event.notification.close();
-    event.waitUntil(clients.openWindow('/'));
-});

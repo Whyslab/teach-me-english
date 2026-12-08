@@ -587,6 +587,64 @@ test('refreshFromServer keeps local changes made while the request was in flight
     delete globalThis.localStorage;
 });
 
+// Первая загрузка медленная, а уроком уже можно пользоваться: ответ должен
+// сразу лечь в браузер, пережить приход серверной копии и уйти на сервер.
+test('answers made while the first load is in flight are kept, saved and sent', async () => {
+    const mem = new Map();
+    globalThis.localStorage = {
+        getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+        setItem: (k, v) => mem.set(k, String(v)),
+        removeItem: (k) => mem.delete(k),
+    };
+    mem.set('myWords', JSON.stringify([
+        { id: 1, original: 'hus', translate: 'дом' },
+        { id: 2, original: 'bok', translate: 'книга' },
+        { id: 3, original: 'katt', translate: 'кот' },
+    ]));
+    let release;
+    const posted = [];
+    globalThis.fetch = async (url, opts = {}) => {
+        const json = (body) => ({ ok: true, json: async () => body });
+        if (url === '/api/words') {
+            await new Promise((r) => { release = r; });
+            return json([
+                { id: 1, original: 'hus', translate: 'дом', level: 0 },
+                { id: 2, original: 'bok', translate: 'книга (с другого устройства)' },
+                { id: 3, original: 'katt', translate: 'кот' },
+            ]);
+        }
+        if (url === '/api/state') return json({ activity: {}, activityEpoch: 0, settings: null });
+        if (url === '/api/words/batch') posted.push(JSON.parse(opts.body));
+        return json({ status: 'success' });
+    };
+    const store = await load('store.js');
+    const { state } = store;
+    state.loaded = false;
+    store.loadLocal();
+    const loading = store.loadFromServer();
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Урок взял ссылки на слова и ответил, пока сервер молчит.
+    const lessonWord = state.words[0];
+    const otherRef = state.words[1];
+    lessonWord.level = 1;
+    lessonWord.history = [{ ts: 5, q: 2, ef: 2.5 }];
+    store.saveWords();
+    assert.equal(JSON.parse(mem.get('myWords'))[0].level, 1, 'saved in the browser at once');
+    assert.deepStrictEqual(JSON.parse(mem.get('pendingSync')).ids, [1], 'listed as not sent yet');
+
+    release();
+    assert.equal(await loading, true);
+    assert.equal(state.words[0], lessonWord, 'the lesson keeps a live object');
+    assert.equal(lessonWord.level, 1, 'the answer survives the server copy');
+    assert.equal(state.words[1], otherRef);
+    assert.equal(otherRef.translate, 'книга (с другого устройства)', 'other words take the server version in place');
+    assert.deepStrictEqual(posted.flatMap(b => b.upserts.map(w => w.id)), [1], 'the answer goes to the server');
+    assert.deepStrictEqual(JSON.parse(mem.get('pendingSync')).ids, []);
+    delete globalThis.fetch;
+    delete globalThis.localStorage;
+});
+
 // ---------------------------------------------------------------------------
 // Урок: лёгкие задания в SM-2 и сборка урока (lesson.js)
 // ---------------------------------------------------------------------------

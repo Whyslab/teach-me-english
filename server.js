@@ -24,6 +24,21 @@ const HOST = process.env.HOST || '127.0.0.1';
 // стартовало бы с пустым словарём, ничего не сообщив.
 const DB_PATH = path.resolve(__dirname, process.env.DATABASE_PATH || './vocab.db');
 
+// Защита от подмены DNS (DNS rebinding): чужая страница, открытая в браузере,
+// может направить свой домен на 127.0.0.1 и читать или менять словарь — входа
+// с паролем нет. Браузер при этом шлёт чужой Host, поэтому пускаем только свои
+// имена: localhost, адреса tailnet (*.ts.net) и то, что задано в ALLOWED_HOSTS.
+const ALLOWED_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]',
+    ...(process.env.ALLOWED_HOSTS || '').split(',').map(h => h.trim().toLowerCase()).filter(Boolean)]);
+function hostAllowed(header) {
+    const name = String(header || '').toLowerCase().replace(/:\d+$/, '');
+    return ALLOWED_HOSTS.has(name) || name.endsWith('.ts.net');
+}
+app.use((req, res, next) => {
+    if (hostAllowed(req.headers.host)) return next();
+    res.status(421).json({ error: 'unknown host' });
+});
+
 app.use(cors({
     origin: process.env.ALLOWED_ORIGINS?.split(',').map(s => s.trim()).filter(Boolean) || ['http://localhost:3000'],
     credentials: true,
@@ -167,7 +182,7 @@ const ready = migrate();
 ready.catch(err => console.error('Миграция базы не удалась:', err.message));
 
 // Запросы к словам ждут окончания миграции.
-app.use(['/api/words', '/api/sync', '/api/state', '/api/today', '/api/grammar-mistakes'], (req, res, next) => {
+app.use(['/api/words', '/api/state', '/api/today', '/api/grammar-mistakes'], (req, res, next) => {
     ready.then(() => next(), (err) => res.status(500).json({ error: 'database not ready: ' + err.message }));
 });
 
@@ -436,12 +451,11 @@ function wordParams(w) {
     ];
 }
 
-// { replaceAll, upserts, deletes } → одна транзакция.
-function writeWords({ replaceAll = false, upserts = [], deletes = [] }) {
+// { upserts, deletes } → одна транзакция.
+function writeWords({ upserts = [], deletes = [] }) {
     const job = writeQueue.then(async () => {
         await run('BEGIN IMMEDIATE');
         try {
-            if (replaceAll) await run('DELETE FROM words');
             for (const id of deletes) await run('DELETE FROM words WHERE id = ?', [id]);
             for (const w of upserts) {
                 if (w.original && w.translate) await run(UPSERT_SQL, wordParams(w));
@@ -482,28 +496,6 @@ app.post('/api/words/batch', async (req, res) => {
     } catch (err) {
         console.error('Ошибка синхронизации:', err.message);
         res.status(500).json({ error: 'Ошибка синхронизации' });
-    }
-});
-
-// Полная замена словаря. Новый клиент им не пользуется, но страница, открытая
-// до обновления (или закешированная service worker'ом), ещё может его вызвать.
-app.post('/api/sync', async (req, res) => {
-    if (!Array.isArray(req.body)) {
-        return res.status(400).json({ error: "Invalid request format" });
-    }
-    if (req.body.length > MAX_WORDS) {
-        return res.status(413).json({ error: "Payload too large" });
-    }
-    if (!req.body.every(validateWord)) {
-        return res.status(400).json({ error: "Invalid word format" });
-    }
-    try {
-        await writeWords({ replaceAll: true, upserts: req.body });
-        if (!quiet) console.log(`Синхронизировано слов (полная замена): ${req.body.length}`);
-        res.json({ status: "success", count: req.body.length });
-    } catch (err) {
-        console.error("Ошибка синхронизации:", err.message);
-        res.status(500).json({ error: "Ошибка синхронизации" });
     }
 });
 
@@ -702,4 +694,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { app, db, validateWord, ready };
+module.exports = { hostAllowed, app, db, validateWord, ready };

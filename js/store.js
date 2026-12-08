@@ -74,6 +74,7 @@ export function loadLocal() {
     state.activityEpoch = Number(read('activityEpoch', 0)) || 0;
     const words = read('myWords', []);
     state.words = Array.isArray(words) ? words.map(normalizeWord) : [];
+    bootPrints = new Map(state.words.map(w => [w.id, fingerprint(w)]));
     for (const k of LEGACY_KEYS) {
         try { localStorage.removeItem(k); } catch { /* приватный режим */ }
     }
@@ -112,8 +113,11 @@ export function saveActivity() {
 // ---------------------------------------------------------------------------
 // Сервер
 // ---------------------------------------------------------------------------
+// Без срока «висящий» сервер (Tailscale на телефоне) держал загрузку минутами.
+const API_TIMEOUT_MS = 20_000;
 function api(path, options = {}) {
     return fetch(path, {
+        signal: AbortSignal.timeout(API_TIMEOUT_MS),
         ...options,
         headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
     });
@@ -154,8 +158,45 @@ function rememberServerState(words) {
     for (const w of words) synced.set(w.id, fingerprint(w));
 }
 
+// Слова, какими они были в браузере при открытии страницы. Пока идёт первая
+// загрузка, приложением уже можно пользоваться; что изменилось с открытия —
+// то и есть правки, которые серверная копия не должна затереть.
+let bootPrints = new Map();
+function changedSinceBoot() {
+    const ids = new Set();
+    const present = new Set();
+    for (const w of state.words) {
+        present.add(w.id);
+        if (bootPrints.get(w.id) !== fingerprint(w)) ids.add(w.id);
+    }
+    const deleted = [...bootPrints.keys()].filter(id => !present.has(id));
+    return { ids, deleted };
+}
+
+// Серверная копия вливается в те же объекты слов, а не заменяет массив:
+// урок или игра, начатые до ответа сервера, держат ссылки на эти объекты,
+// и ответы в «осиротевшие» копии пропадали бы. Слова, изменённые здесь
+// с открытия страницы (local), остаются как есть и уходят на сервер.
+function mergeServerWords(serverWords, local) {
+    const mine = new Map(state.words.map(w => [w.id, w]));
+    const merged = [];
+    const seen = new Set();
+    for (const sw of serverWords) {
+        seen.add(sw.id);
+        if (local.deleted.includes(sw.id)) continue;
+        const own = mine.get(sw.id);
+        if (own && local.ids.has(sw.id)) merged.push(own);
+        else if (own) merged.push(Object.assign(own, sw));
+        else merged.push(sw);
+    }
+    // Добавленные здесь, которых сервер ещё не видел.
+    for (const w of state.words) if (!seen.has(w.id) && local.ids.has(w.id)) merged.push(w);
+    state.words = merged;
+}
+
 export async function loadFromServer() {
     const pending = read('pendingSync', { ids: [], deleted: [] });
+    const gen0 = wordsGen;
     try {
         // 1. Сначала отправляем то, что не успело уйти в прошлый раз. Сервер
         //    знает всё, кроме этих слов, — так и считаем.
@@ -178,10 +219,13 @@ export async function loadFromServer() {
             synced.clear();
             await pushChanges(pendingChanges());
         } else {
-            state.words = data.map(normalizeWord);
+            const serverWords = data.map(normalizeWord);
+            const local = wordsGen === gen0 ? { ids: new Set(), deleted: [] } : changedSinceBoot();
+            mergeServerWords(serverWords, local);
             write('myWords', state.words);
-            rememberServerState(state.words);
+            rememberServerState(serverWords);
             persistPending(pendingChanges());
+            if (!isEmpty(pendingChanges())) await pushChanges(pendingChanges());
         }
         // Настройки и активность. Их сбой не должен ломать загрузку слов.
         try {
@@ -196,9 +240,11 @@ export async function loadFromServer() {
         // остаётся в pendingSync и уйдёт, когда сервер появится.
         state.lastSyncError = e;
         if (!synced.size) {
-            const dirty = new Set(pending.ids || []);
+            // Свежий список: в нём и правки, сделанные, пока ждали сервер.
+            const now = read('pendingSync', pending);
+            const dirty = new Set(now.ids || []);
             rememberServerState(state.words.filter(w => !dirty.has(w.id)));
-            for (const id of pending.deleted || []) synced.set(id, '');
+            for (const id of now.deleted || []) synced.set(id, '');
         }
         return false;
     } finally {
@@ -252,8 +298,18 @@ export function setSyncResultHandler(fn) { onSyncResult = fn; }
 // на серию быстрых изменений.
 export function saveWords() {
     wordsGen++;
-    if (!state.loaded) return;
     write('myWords', state.words);
+    if (!state.loaded) {
+        // Сервер ещё не ответил: отправлять рано, но список правок пишем сразу —
+        // закрыл вкладку, и при следующем открытии они уйдут первыми.
+        const c = changedSinceBoot();
+        const p = read('pendingSync', { ids: [], deleted: [] });
+        write('pendingSync', {
+            ids: [...new Set([...(p.ids || []), ...c.ids])],
+            deleted: [...new Set([...(p.deleted || []), ...c.deleted])],
+        });
+        return;
+    }
     persistPending(pendingChanges());
     clearTimeout(syncTimer);
     syncTimer = setTimeout(syncNow, 1500);
