@@ -1,6 +1,6 @@
 // ═══════════════════════════════════════════════════
 // SERVICE WORKER — Norsk · тренажёр слов
-// Стратегия: Cache First для статики, Network First для API
+// Стратегия: статика — из кеша с обновлением в фоне; API не перехватывается
 // ═══════════════════════════════════════════════════
 
 // Версию и список файлов подставляет сервер при отдаче /sw.js (см. server.js):
@@ -57,7 +57,7 @@ self.addEventListener('fetch', event => {
     // кеше навсегда, а при ошибке сети подменялись на 503.
     if (url.origin !== self.location.origin) return;
 
-    // Всё остальное (HTML, JS, иконки) — Cache First, обновляем в фоне
+    // Всё остальное (HTML, JS, иконки) — из кеша, обновляем в фоне
     if (request.method === 'GET') {
         event.respondWith(staleWhileRevalidate(event));
         return;

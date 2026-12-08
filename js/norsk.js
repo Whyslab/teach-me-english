@@ -196,7 +196,10 @@ export function guessAdjForms(lemma) {
 // Проверка ответа
 // ---------------------------------------------------------------------------
 export function normalizeAnswer(value) {
+    // NFC: «å» бывает и одной буквой, и «a» + кружок (вставка, часть клавиатур) —
+    // для сравнения это одно и то же.
     return String(value || '')
+        .normalize('NFC')
         .toLowerCase()
         .replace(/ё/g, 'е')
         .replace(/[’`´]/g, "'")
@@ -263,6 +266,75 @@ export function checkAnswer(input, expected, { norwegian = false, typos = false 
         if (expectedList.some(v => strip(v).length >= min && oneEdit(a, strip(v)))) return 'typo';
     }
     return 'wrong';
+}
+
+// ---------------------------------------------------------------------------
+// Диктант фразы: ответ сравнивается со звучавшим предложением по словам.
+//
+// Слова выравниваются по наибольшей общей подпоследовательности, поэтому
+// пропущенное в середине слово не делает ошибочными все следующие.
+// Регистр и знаки препинания не важны. Части ответа:
+//   ok      — слово верно;
+//   letters — верно без æ ø å;   typo — одна опечатка в длинном слове;
+//   wrong   — на этом месте другое слово (given — что написано);
+//   missing — слово пропущено;   extra — лишнее слово (только given).
+// status: correct — всё ok; almost — есть только letters/typo; иначе wrong.
+// ---------------------------------------------------------------------------
+const phraseTokens = (text) => String(text || '').trim().split(/\s+/)
+    .map(w => w.replace(/^[«"'(\[¿¡]+|[.,!?:;…»"')\]]+$/gu, ''))
+    .filter(Boolean);
+
+function tokenMatch(given, expected) {
+    if (given.toLowerCase() === expected.toLowerCase()) return 'ok';
+    const r = checkAnswer(given, expected, { norwegian: false, typos: false });
+    if (r === 'correct') return 'ok';
+    const fold = (x) => foldNorwegian(normalizeAnswer(x));
+    if (fold(given) === fold(expected)) return 'letters';
+    const g = normalizeAnswer(given), e = normalizeAnswer(expected);
+    if (e.length >= 6 && oneEdit(g, e)) return 'typo';
+    return null;
+}
+
+export function diffSentence(input, expected) {
+    const given = phraseTokens(input);
+    const want = phraseTokens(expected);
+    const n = given.length, m = want.length;
+    // Таблица НОП: L[i][j] — длина для given[i..], want[j..].
+    const L = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+    for (let i = n - 1; i >= 0; i--) {
+        for (let j = m - 1; j >= 0; j--) {
+            L[i][j] = tokenMatch(given[i], want[j]) ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+        }
+    }
+    const parts = [];
+    let gapGiven = [], gapWant = [];
+    // Между совпадениями: пары «написано вместо» — wrong, остаток — missing/extra.
+    const flush = () => {
+        const k = Math.min(gapGiven.length, gapWant.length);
+        for (let x = 0; x < k; x++) parts.push({ kind: 'wrong', expected: gapWant[x], given: gapGiven[x] });
+        for (let x = k; x < gapWant.length; x++) parts.push({ kind: 'missing', expected: gapWant[x] });
+        for (let x = k; x < gapGiven.length; x++) parts.push({ kind: 'extra', given: gapGiven[x] });
+        gapGiven = []; gapWant = [];
+    };
+    let i = 0, j = 0;
+    while (i < n && j < m) {
+        const match = tokenMatch(given[i], want[j]);
+        if (match && L[i][j] === L[i + 1][j + 1] + 1) {
+            flush();
+            parts.push({ kind: match, expected: want[j], given: given[i] });
+            i++; j++;
+        } else if (L[i + 1][j] >= L[i][j + 1]) {
+            gapGiven.push(given[i++]);
+        } else {
+            gapWant.push(want[j++]);
+        }
+    }
+    while (i < n) gapGiven.push(given[i++]);
+    while (j < m) gapWant.push(want[j++]);
+    flush();
+    const bad = parts.some(p => p.kind === 'wrong' || p.kind === 'missing' || p.kind === 'extra');
+    const near = parts.some(p => p.kind === 'letters' || p.kind === 'typo');
+    return { status: bad || !m ? 'wrong' : near ? 'almost' : 'correct', parts };
 }
 
 // Род: для женского рода в букмоле допустим и «en» (en jente = ei jente).

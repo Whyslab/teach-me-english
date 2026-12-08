@@ -57,6 +57,12 @@ export function orderItem(word) {
     return { mode: 'order', word, answer, pool, picked: [] };
 }
 
+// Задание «Диктант фразы»: пример целиком на слух, 2–14 слов.
+export function phraseItem(word) {
+    const n = orderTokens(word.example).length;
+    return word.example && n >= 2 && n <= 14 ? { mode: 'phrase', word, expected: word.example } : null;
+}
+
 function formsItem(word, random) {
     const keys = formsFor(word.pos).filter(([k]) => word.forms?.[k]);
     if (!keys.length) return null;
@@ -79,7 +85,7 @@ export function followUp(item, { random = Math.random } = {}) {
     const options = [];
     if (item.mode === 'cards' || item.mode === 'write-no-ru') options.push(() => ({ mode: 'write-ru-no', word: w }));
     if (w.pos === 'noun' && GENDERS[w.gender]) options.push(() => ({ mode: 'gender', word: w }));
-    options.push(() => clozeItem(w), () => orderItem(w), () => formsItem(w, random));
+    options.push(() => clozeItem(w), () => orderItem(w), () => formsItem(w, random), () => phraseItem(w));
     for (const make of shuffle(options)) {
         const it = make();
         if (it) return it;

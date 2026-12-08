@@ -3,7 +3,7 @@
 // состояние — в session.js.
 import { state, saveWords, saveSettings, introducedToday } from './store.js';
 import { sm2, selectSession, practiceQueue, isHard } from './srs.js';
-import { displayWord, checkAnswer, normalizeAnswer, grammarHint, GENDERS } from './norsk.js';
+import { displayWord, checkAnswer, normalizeAnswer, diffSentence, grammarHint, GENDERS } from './norsk.js';
 import { $, showToast, playSound, speak, stopSpeech, prefetchSpeech } from './ui.js';
 import {
     t, word, show, requeue, tally, snapshot, restore, checksWithoutGrades, scheduled,
@@ -17,10 +17,11 @@ import { showResults } from './results.js';
 import {
     listenAvailable, listenQueue, renderListen, revealListen,
     orderQueue, renderOrder, pickToken, unpickToken, orderComplete, orderCorrect,
+    phraseQueue, renderPhrase, revealPhrase,
 } from './mode-sentence.js';
 
 // Режимы, где звучит и показывается пример, а не само слово.
-const SENTENCE_MODES = ['cloze', 'listen', 'order'];
+const SENTENCE_MODES = ['cloze', 'listen', 'order', 'phrase'];
 
 let onFinish = () => {};
 export function onTrainingFinished(fn) { onFinish = fn; }
@@ -36,6 +37,7 @@ const EMPTY_MESSAGE = {
     cloze: 'Нет слов с примерами, в которых встречается само слово. Добавь пример или загрузи колоду A1.',
     listen: 'Нужны хотя бы 4 слова с примером и его переводом. Загрузи колоду A1 или добавь примеры.',
     order: 'Нет примеров длиной 3–10 слов. Загрузи колоду A1 или добавь примеры.',
+    phrase: 'Нет слов с примерами. Загрузи колоду A1 или добавь примеры.',
     hard: 'Трудных слов нет 🎉',
     practice: 'Словарь пуст — добавь слова или загрузи колоду A1.',
     due: 'На сегодня всё повторено. Новые слова откроются завтра — а «Другие режимы» доступны всегда.',
@@ -50,6 +52,7 @@ function buildQueue(mode, source) {
     if (mode === 'cloze') return clozeQueue();
     if (mode === 'listen') return listenAvailable() ? listenQueue() : [];
     if (mode === 'order') return orderQueue();
+    if (mode === 'phrase') return phraseQueue();
     if (source === 'hard') return practiceQueue(state.words, { only: isHard });
     if (source === 'practice') return practiceQueue(state.words);
     return sessionWords({ ignoreLimit: source === 'marathon' });
@@ -154,6 +157,7 @@ const QUESTION = {
     'cloze': 'Вставь пропущенное слово',
     'listen': 'Выбери перевод услышанного',
     'order': 'Собери предложение',
+    'phrase': 'Напиши фразу, которую услышишь',
 };
 
 // «Почти»: верно без æ ø å или с одной опечаткой.
@@ -209,6 +213,7 @@ function render() {
     else if (t.mode === 'cloze') renderCloze();
     else if (t.mode === 'listen') renderListen(w);
     else if (t.mode === 'order') renderOrder();
+    else if (t.mode === 'phrase') renderPhrase();
     renderLinks(w);
 
     if (isWrite) {
@@ -222,7 +227,7 @@ function render() {
         const latinAnswer = !toNorwegian && /\p{Script=Latin}/u.test(w.translate || '');
         input.dataset.layout = latinAnswer ? '' : input.lang;
         delete input.dataset.layoutOff;
-        input.placeholder = t.mode === 'dictation' ? 'что прозвучало? ⏎'
+        input.placeholder = t.mode === 'dictation' || t.mode === 'phrase' ? 'что прозвучало? ⏎'
             : toNorwegian ? 'по-норвежски ⏎' : 'перевод ⏎';
         show('tr-letters', toNorwegian);
         setTimeout(() => input.focus(), 30);
@@ -230,7 +235,7 @@ function render() {
 
     // Диктант и «на слух» всегда начинаются со звука — это и есть вопрос.
     if (t.mode === 'dictation') setTimeout(() => speak(displayWord(w)), 150);
-    else if (t.mode === 'listen') setTimeout(() => speak(w.example), 150);
+    else if (t.mode === 'listen' || t.mode === 'phrase') setTimeout(() => speak(w.example), 150);
     else if (t.mode === 'intro') setTimeout(() => speak(displayWord(w)), 150);
     else if (state.settings.autoSpeak && !['write-ru-no', 'gender', 'cloze', 'order'].includes(t.mode)) {
         setTimeout(() => speak(displayWord(w)), 150);
@@ -284,6 +289,12 @@ export function flip() {
     renderLinks(word());
 }
 
+// Итог диктанта фразы в тех же словах, что у слова: «почти» — это letters/typo.
+function phraseVerdict(diff) {
+    if (diff.status !== 'almost') return diff.status;
+    return diff.parts.some(p => p.kind === 'letters') ? 'letters' : 'typo';
+}
+
 function expectedAnswer(w) {
     if (DRILL_MODES.includes(t.mode)) return t.current.expected;
     return t.mode === 'write-no-ru' ? w.translate : w.original;
@@ -302,8 +313,11 @@ export function checkWritten() {
     const input = $('tr-input');
     const toNorwegian = t.mode !== 'write-no-ru';
     const expected = expectedAnswer(w);
+    // Фраза сверяется по словам: видно, какое слово пропущено или написано иначе.
+    const diff = t.mode === 'phrase' ? diffSentence(input.value, expected) : null;
     // Опечатку прощаем везде, кроме форм: там одна буква и есть ошибка (huset/husen).
-    t.checked = checkAnswer(input.value, expected, { norwegian: toNorwegian, typos: !DRILL_MODES.includes(t.mode) });
+    t.checked = diff ? phraseVerdict(diff)
+        : checkAnswer(input.value, expected, { norwegian: toNorwegian, typos: !DRILL_MODES.includes(t.mode) });
     input.disabled = true;
 
     // В диктанте слово было только на слух — к ответу добавляется перевод.
@@ -313,9 +327,12 @@ export function checkWritten() {
     if (t.checked === 'correct') {
         // Карточка ответ больше не показывает: если написал другой вариант
         // (одно из значений, без артикля), основной — здесь.
-        const same = normalizeAnswer(input.value) === normalizeAnswer(toNorwegian ? displayWord(w) : expected);
+        const same = Boolean(diff) || normalizeAnswer(input.value) === normalizeAnswer(toNorwegian ? displayWord(w) : expected);
         fb.textContent = same && t.mode !== 'dictation' ? 'Верно!' : `Верно: ${shown}`;
         fb.className = 'tr-feedback ok';
+    } else if (diff && almost()) {
+        fb.textContent = 'Почти — сверь подсвеченные слова';
+        fb.className = 'tr-feedback almost';
     } else if (t.checked === 'letters') {
         fb.textContent = `Почти — проверь æ ø å: ${shown}`;
         fb.className = 'tr-feedback almost';
@@ -345,6 +362,9 @@ export function checkWritten() {
         addFollowUp(item, ok);
         if (t.mode === 'cloze') {
             revealCloze();
+            speak(w.example);
+        } else if (diff) {
+            revealPhrase(diff);
             speak(w.example);
         } else if (DRILL_MODES.includes(t.mode)) {
             speak(expected);
@@ -513,7 +533,7 @@ function cycleMode() {
 function speakCurrent() {
     const w = word();
     if (!w) return;
-    const sentence = t.mode === 'listen' || (SENTENCE_MODES.includes(t.mode) && t.checked !== null);
+    const sentence = t.mode === 'listen' || t.mode === 'phrase' || (SENTENCE_MODES.includes(t.mode) && t.checked !== null);
     speak(sentence ? w.example : displayWord(w));
 }
 
@@ -612,6 +632,7 @@ export const trainingActions = {
     'start-cloze'() { startTraining({ mode: 'cloze' }); },
     'start-listen'() { startTraining({ mode: 'listen' }); },
     'start-order'() { startTraining({ mode: 'order' }); },
+    'start-phrase'() { startTraining({ mode: 'phrase' }); },
     'tr-pick'(el) { pick(Number(el.dataset.index)); },
     'tr-unpick'(el) { unpick(Number(el.dataset.index)); },
     'stop-training'() { stopTraining(); },
@@ -631,7 +652,7 @@ export function initTraining() {
     initSwipe();
     $('tr-input')?.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!e.repeat) checkWritten(); }
-        // В диктанте Tab — прослушать ещё раз, не уходя из поля ввода.
-        if (e.key === 'Tab' && t.mode === 'dictation') { e.preventDefault(); speakCurrent(); }
+        // В диктанте (слова и фразы) Tab — прослушать ещё раз, не уходя из поля ввода.
+        if (e.key === 'Tab' && (t.mode === 'dictation' || t.mode === 'phrase')) { e.preventDefault(); speakCurrent(); }
     });
 }

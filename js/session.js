@@ -11,8 +11,8 @@ export const CARD_MODES = ['cards', 'write-no-ru', 'write-ru-no', 'dictation'];
 // Выбор варианта: «угадай из 4» (двигает SM-2), «угадай род» и «понимание
 // на слух» (упражнения).
 export const CHOICE_MODES = ['quiz', 'gender', 'listen'];
-// Упражнения с вводом: формы слова и пропуск в предложении. Расписание не трогают.
-export const DRILL_MODES = ['forms', 'cloze'];
+// Упражнения с вводом: формы слова, пропуск в предложении, диктант фразы. Расписание не трогают.
+export const DRILL_MODES = ['forms', 'cloze', 'phrase'];
 // Режимы с полем ввода.
 export const WRITE_MODES = ['write-no-ru', 'write-ru-no', 'dictation', ...DRILL_MODES];
 // Режимы, где элемент очереди — вопрос { word, … }, а не само слово.
@@ -32,6 +32,7 @@ export const MODE_LABEL = {
     'cloze': 'Пропуск в предложении',
     'listen': 'Понимание на слух',
     'order': 'Собери предложение',
+    'phrase': 'Диктант фразы',
 };
 export const SOURCE_LABEL = {
     due: '',

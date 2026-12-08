@@ -335,6 +335,44 @@ test('listening: a sentence plays, the translation is chosen, then the sentence 
     await context.close();
 });
 
+test('phrase dictation: a missing word is framed, an exact answer is correct, Tab replays', async () => {
+    const { page, context, errors } = await openApp(browser, server);
+    await page.click('[data-action="start-phrase"]');
+    await page.waitForFunction(() => window.__played.length > 0);
+    const heard = (await page.evaluate(() => window.__played)).at(-1);
+    const words = heard.split(/\s+/);
+    assert.ok(words.length >= 2, `a whole sentence is played: «${heard}»`);
+    assert.equal(await page.isVisible('#phrase-result'), false, 'no answer before the check');
+    // Tab — прослушать ещё раз, фокус остаётся в поле.
+    const before = (await page.evaluate(() => window.__played)).length;
+    await page.focus('#tr-input');
+    await page.keyboard.press('Tab');
+    await page.waitForFunction((n) => window.__played.length > n, before);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'tr-input');
+    // Пропускаем последнее слово.
+    const missing = words.at(-1).replace(/[.,!?:;…»"')]+$/u, '');
+    await page.fill('#tr-input', words.slice(0, -1).join(' '));
+    await page.keyboard.press('Enter');
+    assert.match(await page.textContent('#tr-feedback'), /Правильно/);
+    assert.ok(await page.isVisible('#phrase-result'));
+    assert.equal(await page.textContent('#phrase-result .p-miss'), missing, 'the missing word is shown in its place');
+    assert.equal(await page.locator('#phrase-result .p-ok').count(), words.length - 1, 'the rest is right');
+    // Дальше — следующая фраза; пишем её точно, но строчными и без точки.
+    // После проверки фраза звучит ещё раз — ждём звук уже следующего задания.
+    await page.waitForFunction((n) => window.__played.length > n, before + 1);
+    const revealed = (await page.evaluate(() => window.__played)).length;
+    await page.keyboard.press('Enter');
+    await page.waitForFunction((n) => window.__played.length > n, revealed);
+    const next = (await page.evaluate(() => window.__played)).at(-1);
+    await page.fill('#tr-input', next.toLowerCase().replace(/[.!?]+$/u, ''));
+    await page.keyboard.press('Enter');
+    assert.equal(await page.textContent('#tr-feedback'), 'Верно!');
+    assert.equal(await page.locator('#phrase-result :is(.p-bad, .p-miss, .p-extra)').count(), 0);
+    assert.deepStrictEqual(errors, []);
+    await page.keyboard.press('Escape');
+    await context.close();
+});
+
 test('sentence order: picking the words in the right order is correct, a wrong order is not', async () => {
     const { page, context, errors } = await openApp(browser, server);
     await page.click('[data-action="start-order"]');

@@ -1158,3 +1158,17 @@ body { font-weight: 600; }
     #results-modal.open #results-emoji { animation: duoBounce .5s cubic-bezier(.3,1.6,.5,1) both; display: inline-block; }
 }
 @keyframes duoBounce { 0% { scale: 1; } 40% { scale: 1.05; } 100% { scale: 1; } }
+
+/* Диктант фразы: ответ по словам. Не только цветом: неверное зачёркнуто
+   (рядом — как надо), пропущенное — в пунктирной рамке, «почти» — волнистое
+   подчёркивание; у каждого слова есть подсказка title. */
+.phrase-diff { font-size: 20px; line-height: 2; font-weight: 700; overflow-wrap: anywhere; }
+.phrase-diff > span { white-space: nowrap; }
+/* Верные слова — обычным цветом: глаз сразу находит исправления. */
+.phrase-diff .p-ok { color: var(--d-text, var(--text)); }
+.phrase-diff .p-near { color: var(--amber); text-decoration: underline wavy; text-underline-offset: 5px; }
+.phrase-diff .p-bad b, .phrase-diff .p-miss { color: var(--d-green-text, var(--green)); background: var(--d-green-bg, rgb(52 195 143 / .15)); border-radius: 8px; padding: 0 6px; }
+.phrase-diff .p-bad s, .phrase-diff .p-extra s { color: var(--d-red-text, var(--red)); font-weight: 600; }
+.phrase-diff .p-miss { outline: 2px dashed currentColor; outline-offset: -2px; }
+#training-section[data-mode="phrase"] #phrase-result { margin-top: 4px; }
+#tr-prompt .prompt-label.kbd-hint { text-align: inherit; font-size: inherit; }

@@ -275,6 +275,49 @@ test('sm2 keeps at most 30 history entries', async () => {
     assert.equal(w.history.length, 30);
 });
 
+// Диктант фразы: свойства сравнения по словам.
+test('diffSentence: exact up to case and punctuation, empty, missing, extra, wrong, æøå, typo', async () => {
+    const { diffSentence } = await load('norsk.js');
+    const kinds = (r) => r.parts.map(p => p.kind).join(' ');
+    const S = 'Jeg bor i en liten by i Norge.';
+    // Регистр и знаки не важны.
+    let r = diffSentence('jeg bor i en liten by i norge', S);
+    assert.equal(r.status, 'correct'); assert.equal(kinds(r), 'ok ok ok ok ok ok ok ok');
+    // Пусто — все слова пропущены.
+    r = diffSentence('   ', S);
+    assert.equal(r.status, 'wrong'); assert.equal(kinds(r), 'missing missing missing missing missing missing missing missing');
+    // Пропуск в середине не сдвигает остальные.
+    r = diffSentence('Jeg bor i en by i Norge', S);
+    assert.equal(kinds(r), 'ok ok ok ok missing ok ok ok');
+    assert.equal(r.parts[4].expected, 'liten');
+    // Лишнее слово.
+    r = diffSentence('Jeg bor i en liten fin by i Norge', S);
+    assert.equal(r.status, 'wrong'); assert.ok(r.parts.some(p => p.kind === 'extra' && p.given === 'fin'));
+    // Другое слово на месте — wrong с тем, что написано.
+    r = diffSentence('Jeg bor i en stor by i Norge', S);
+    assert.deepStrictEqual(r.parts[4], { kind: 'wrong', expected: 'liten', given: 'stor' });
+    // Без æ ø å и одна опечатка в длинном слове — «почти».
+    r = diffSentence('Vi spiser frokost pa kjokkenet', 'Vi spiser frokost på kjøkkenet.');
+    assert.equal(r.status, 'almost'); assert.equal(kinds(r), 'ok ok ok letters letters');
+    r = diffSentence('Hun liker frokst', 'Hun liker frokost.');
+    assert.equal(r.status, 'almost'); assert.equal(r.parts[2].kind, 'typo');
+    // «å» из двух кодов (a + кружок) — та же буква.
+    assert.equal(diffSentence('Vi går pa\u030A tur', 'Vi går på tur.').status, 'correct');
+    const { checkAnswer } = await load('norsk.js');
+    assert.equal(checkAnswer('gro\u0308nn', 'grönn'), 'correct');
+    // Короткое слово с опечаткой — ошибка, не «почти».
+    r = diffSentence('Jeg bar i Oslo', 'Jeg bor i Oslo.');
+    assert.equal(r.status, 'wrong');
+    // Каждое слово образца — ровно один раз в ответе разбора.
+    for (const input of ['', 'Jeg', 'by Norge i liten en i bor Jeg', 'x y z Jeg bor', S + ' og mer']) {
+        const d = diffSentence(input, S);
+        const covered = d.parts.filter(p => p.kind !== 'extra').map(p => p.expected);
+        assert.deepStrictEqual(covered, ['Jeg', 'bor', 'i', 'en', 'liten', 'by', 'i', 'Norge'], input);
+        const usedGiven = d.parts.filter(p => p.given !== undefined).length;
+        assert.equal(usedGiven, input.trim() ? input.trim().split(/\s+/).length : 0, `every typed word is accounted for: ${input}`);
+    }
+});
+
 test('formsHtml labels every form and escapes it', async () => {
     const { formsHtml } = await load('norsk.js');
     const html = formsHtml({ pos: 'noun', forms: { defSg: 'mannen', indefPl: 'menn', defPl: '<b>x</b>' } });

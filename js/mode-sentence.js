@@ -4,6 +4,7 @@
 import { state } from './store.js';
 import { escapeHtml, shuffle } from './util.js';
 import { orderTokens, sameOrder } from './norsk.js';
+import { phraseItem } from './lesson.js';
 import { $ } from './ui.js';
 import { t } from './session.js';
 
@@ -108,4 +109,45 @@ export function orderComplete() {
 export function orderCorrect() {
     const q = t.current;
     return sameOrder(q.picked.map(i => q.pool[i]), q.answer);
+}
+
+// ---------------------------------------------------------------------------
+// Диктант фразы. Звучит пример слова — пишешь его целиком. Проверка по словам
+// (diffSentence): видно, какое слово пропущено, лишнее или написано иначе.
+// Элемент очереди — { word, expected }.
+// ---------------------------------------------------------------------------
+export function phraseQueue() {
+    return shuffle(state.words).map(phraseItem).filter(Boolean).slice(0, SIZE).map(({ word, expected }) => ({ word, expected }));
+}
+
+export function renderPhrase() {
+    $('tr-prompt').innerHTML = `
+        <div class="prompt-label kbd-hint">Tab — прослушать ещё раз</div>
+        <div id="phrase-result" hidden></div>`;
+}
+
+const PART_CLASS = { ok: 'p-ok', letters: 'p-near', typo: 'p-near', wrong: 'p-bad', missing: 'p-miss', extra: 'p-extra' };
+const PART_TITLE = { letters: 'проверь æ ø å', typo: 'опечатка', wrong: 'нужно другое слово', missing: 'пропущено', extra: 'лишнее' };
+
+// После проверки: ответ по словам и перевод. Зачёркнуто — написанное не так,
+// рядом — как надо; пунктирная рамка — пропущенное слово.
+export function revealPhrase(diff) {
+    const q = t.current;
+    const html = diff.parts.map(p => {
+        const cls = PART_CLASS[p.kind];
+        const title = PART_TITLE[p.kind] ? ` title="${PART_TITLE[p.kind]}"` : '';
+        if (p.kind === 'wrong') return `<span class="${cls}"${title}><s>${escapeHtml(p.given)}</s> <b>${escapeHtml(p.expected)}</b></span>`;
+        if (p.kind === 'extra') return `<span class="${cls}"${title}><s>${escapeHtml(p.given)}</s></span>`;
+        if (p.kind === 'missing') return `<span class="${cls}"${title}>${escapeHtml(p.expected)}</span>`;
+        return `<span class="${cls}"${title}>${escapeHtml(p.kind === 'ok' ? p.expected : p.given)}</span>`;
+    }).join(' ');
+    const el = $('tr-prompt').querySelector('#phrase-result');
+    if (!el) return;
+    el.innerHTML = `
+        <div class="prompt-label">Твой ответ по словам</div>
+        <div class="phrase-diff" lang="nb">${html}</div>
+        ${q.word.exampleTranslate ? `<div class="prompt-sub">${escapeHtml(q.word.exampleTranslate)}</div>` : ''}`;
+    el.hidden = false;
+    const label = $('tr-prompt').querySelector('.prompt-label');
+    if (label && !label.closest('#phrase-result')) label.hidden = true;
 }
