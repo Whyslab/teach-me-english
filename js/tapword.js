@@ -35,9 +35,9 @@ async function tapWord(el) {
     document.querySelectorAll('.tw.on').forEach(b => b.classList.remove('on'));
     el.classList.add('on');
     if (!state.settings.muted) speak(token);
+    const my = ++last;   // до своей ветки: поздний ответ сети не перекроет новый тап
     const own = ownWord(token, state.words);
     if (own) { showToast(tapLine(token, { original: displayWord(own), translate: own.translate }), 'info', 4000); return; }
-    const my = ++last;
     try {
         const found = await lookup(token);
         if (my === last) showToast(tapLine(token, found), 'info', 4000);

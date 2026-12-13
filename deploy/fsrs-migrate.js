@@ -71,7 +71,8 @@ async function main() {
         for (const { r, p } of plans.slice(0, 8)) {
             console.log(`  ${r.original}: ${new Date(r.nextReview).toISOString().slice(0, 10)} → ${new Date(p.nextReview).toISOString().slice(0, 10)} (S ${p.fsrsS.toFixed(1)} дн, D ${p.fsrsD.toFixed(1)})`);
         }
-        if (!apply) { console.log('Сухой прогон. Записать: --apply'); return; }
+        // Числа сухого прогона приблизительные: сроки получают случайный разброс ±10 %.
+        if (!apply) { console.log('Сухой прогон (числа ±: у сроков случайный разброс). Записать: --apply'); return; }
 
         fs.mkdirSync(BACKUP_DIR, { recursive: true });
         let backup = path.join(BACKUP_DIR, `vocab-${new Date().toISOString().slice(0, 10)}-before-fsrs.db`);

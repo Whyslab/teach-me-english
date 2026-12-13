@@ -180,6 +180,10 @@ function receiveShared() {
         showToast(`Поделись словом или короткой фразой (до ${SHARE_MAX_WORDS} слов) — длинный текст удобнее вставить в «Добавить много слов».`, 'info', 7000);
         return;
     }
+    // Окно могло быть открыто с прошлым словом: его подставленное — прочь.
+    clearAutoFilled('add');
+    lastSuggested = '';
+    pendingWord = null;
     $('add-no').value = word;
     openAdd();
     suggestForAdd();

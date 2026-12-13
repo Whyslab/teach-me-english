@@ -8,8 +8,16 @@
 export const SHARE_MAX_WORDS = 6;
 
 export function sharedWord(params) {
-    const raw = params.get('add') || params.get('share_text') || params.get('share_title') || '';
-    const text = String(raw)
+    // «Поделиться страницей» в Android: в тексте одна ссылка, слово — в заголовке.
+    for (const k of ['add', 'share_text', 'share_title']) {
+        const w = clean(params.get(k));
+        if (w) return w;
+    }
+    return null;
+}
+
+function clean(raw) {
+    const text = String(raw ?? '')
         .replace(/https?:\/\/\S+/g, ' ')
         .replace(/[«»"“”„]/g, ' ')
         .replace(/\s+/g, ' ')

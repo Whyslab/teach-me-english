@@ -9,7 +9,7 @@
 import { state } from './store.js';
 import { practiceQueue } from './srs.js';
 import { displayWord } from './norsk.js';
-import { $, openModal, closeModal, serverTtsUrl } from './ui.js';
+import { $, openModal, closeModal, serverTtsUrl, showToast } from './ui.js';
 import { clientLog } from './log.js';
 
 const hf = { queue: [], i: 0, run: 0, playing: false, audio: null, heard: 0 };
@@ -60,14 +60,30 @@ function sayNorwegian(text) {
             return;
         }
         const a = hf.audio;
-        const guard = setTimeout(finish, 15000);
-        function finish() { clearTimeout(guard); a.onended = a.onerror = null; resolve(); }
+        // Таймер — в hf: silence() его снимет, и старый шаг не сорвёт
+        // обработчики следующему клипу на том же <audio>.
+        clearTimeout(hf.guard);
+        hf.guard = setTimeout(finish, 15000);
+        function finish() {
+            clearTimeout(hf.guard);
+            if (a.onended === finish) a.onended = a.onerror = null;
+            resolve();
+        }
         a.onended = finish;
         a.onerror = () => { clientLog.warn('handsfree.audio_failed', `код ${a.error?.code}`); finish(); };
         a.src = url;
         a.play().catch((err) => {
-            if (err?.name !== 'AbortError') clientLog.report(err?.name === 'NotAllowedError' ? 'info' : 'warn', 'handsfree.play_failed', err);
-            finish();
+            if (err?.name === 'AbortError') { finish(); return; }
+            clientLog.report(err?.name === 'NotAllowedError' ? 'info' : 'warn', 'handsfree.play_failed', err);
+            // iPhone не дал играть — скажет голос браузера, а не тишина.
+            if (a.onended === finish) a.onended = a.onerror = null;
+            clearTimeout(hf.guard);
+            if (!window.speechSynthesis) { resolve(); return; }
+            const u = new SpeechSynthesisUtterance(text);
+            u.lang = 'nb-NO';
+            const g2 = setTimeout(resolve, speechMs(text) + 4000);
+            u.onend = u.onerror = () => { clearTimeout(g2); resolve(); };
+            window.speechSynthesis.speak(u);
         });
     });
 }
@@ -110,11 +126,13 @@ async function loop() {
 
 function silence() {
     hf.run++;   // текущий шаг цикла увидит новый номер и выйдет
+    clearTimeout(hf.guard);
     try { window.speechSynthesis?.cancel(); } catch { /* нет синтеза */ }
     if (hf.audio) { hf.audio.pause(); hf.audio.onended = hf.audio.onerror = null; }
 }
 
 function open() {
+    if (state.settings.muted) showToast('Звук выключен в настройках — слова будут только на экране.', 'info', 5000);
     hf.queue = handsfreeQueue(state.words);
     hf.i = 0;
     hf.heard = 0;

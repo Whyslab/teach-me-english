@@ -75,7 +75,10 @@ async function staleWhileRevalidate(event) {
 
     const fetchPromise = fetch(request)
         .then(async response => {
-            if (response.ok) await cache.put(request, response.clone());
+            // Страница кладётся под «/», а не под каждый адрес с параметрами:
+            // иначе /?add=слово копились бы в кеше вместе с присланным текстом.
+            const key = request.mode === 'navigate' ? new URL('/', request.url).href : request;
+            if (response.ok) await cache.put(key, response.clone());
             return response;
         })
         .catch(() => null);

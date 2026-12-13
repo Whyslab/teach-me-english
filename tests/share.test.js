@@ -12,6 +12,7 @@ test('sharedWord: a word or short phrase, cleaned; links, quotes and long text a
     assert.equal(sharedWord(P(`add=${encodeURIComponent('  «å snakke»,  ')}`)), 'å snakke');
     assert.equal(sharedWord(P(`share_text=${encodeURIComponent('en bil https://ordbokene.no/bm/bil')}&share_title=x`)), 'en bil');
     assert.equal(sharedWord(P('share_title=Fjell')), 'Fjell', 'title when there is no text');
+    assert.equal(sharedWord(P(`share_title=Ordbok&share_text=${encodeURIComponent('https://x.no/a')}`)), 'Ordbok', 'a page shared from Android: link in text, word in title');
     assert.equal(sharedWord(P(`share_url=${encodeURIComponent('https://x.no')}`)), null, 'a bare link is not a word');
     assert.equal(sharedWord(P(`add=${encodeURIComponent('Jeg bor i en liten by i Norge nå')}`)), null, 'a sentence is too long');
     assert.equal(sharedWord(P(`add=${encodeURIComponent('Jeg bor i en liten by')}`)), 'Jeg bor i en liten by', 'six words pass');
