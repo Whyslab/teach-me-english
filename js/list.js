@@ -279,10 +279,16 @@ export function lessonLine(reviews, fresh, overLimit = 0) {
     return parts.join(' · ');
 }
 
-// Слова, повторённые сегодня (первый ответ дня был сегодня, слово не новое).
+// Слова, повторённые сегодня и уже не ждущие: отвечены сегодня, а знакомы
+// были раньше (новое слово сегодня — не повторение). Слово, забытое сегодня
+// и ждущее повтора через 10 минут, считается в «ждут», а не здесь.
 function reviewedToday(words, now = Date.now()) {
     const today = toDayKey(now);
-    return words.filter(w => (w.history?.length || 0) > 1 && toDayKey(lastReview(w)?.ts) === today).length;
+    return words.filter(w => {
+        const h = w.history || [];
+        return h.length > 1 && toDayKey(h[0].ts) !== today
+            && toDayKey(lastReview(w)?.ts) === today && !(w.nextReview <= now);
+    }).length;
 }
 
 // «Долг после перерыва: 143. Сегодня — 48 самых срочных (≈ 18 мин), остальное за 2 дня.»
@@ -290,7 +296,7 @@ export function backlogLine(p) {
     const mins = Math.max(1, Math.round(p.left * 1.5 * 15 / 60));
     if (p.left === 0) return `План на сегодня выполнен: ${p.done} повторено. Остальное — завтра, можно и сейчас.`;
     const rest = p.days - 1;
-    return `После перерыва ждут ${p.total}. Сегодня — ${p.today} самых срочных${p.done ? ` (осталось ${p.left})` : ''}, ≈ ${mins} мин`
+    return `Накопилось повторений: ${p.total}. Сегодня — ${p.today} самых срочных${p.done ? ` (осталось ${p.left})` : ''}, ≈ ${mins} мин`
         + (rest === 1 ? '; остальное — завтра.' : rest > 1 ? `; остальное за ${rest} ${plural(rest, ['день', 'дня', 'дней'])}.` : '.');
 }
 
@@ -309,6 +315,7 @@ function renderStartButton() {
         // строке под кнопкой, вместе с временем.
         lesson.textContent = 'Продолжить';
         lesson.dataset.action = 'start-lesson';
+        lesson.title = 'Урок на 3–5 минут: задания выбираются сами (Enter)';
         lesson.classList.remove('done');
         if (title) title.textContent = reviews.length ? 'Пора повторить' : 'Новые слова ждут';
     } else {
@@ -319,6 +326,7 @@ function renderStartButton() {
         const play = gamePool(state.words).length >= MIN_POOL;
         lesson.textContent = play ? 'Сыграй: Молния 60 с' : 'На сегодня всё';
         lesson.dataset.action = play ? 'play-blitz' : 'start-lesson';
+        lesson.title = play ? 'Минута на скорость — знакомыми словами' : 'Повторять пока нечего';
         lesson.classList.toggle('done', !play);
         if (title) title.textContent = state.words.length ? 'Всё повторено' : 'Добро пожаловать';
     }

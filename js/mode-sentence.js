@@ -6,6 +6,7 @@ import { escapeHtml, shuffle } from './util.js';
 import { orderTokens, sameOrder } from './norsk.js';
 import { phraseItem } from './lesson.js';
 import { $ } from './ui.js';
+import { tapHtml } from './reading-core.js';
 import { t } from './session.js';
 
 const SIZE = 20;
@@ -34,7 +35,7 @@ export function renderListen(w) {
     // карточка появляется после ответа, с текстом предложения. Так четыре
     // варианта влезают в невысокое окно.
     $('tr-prompt').innerHTML = `
-        <div class="prompt-sentence" id="listen-sentence" lang="nb" hidden>${escapeHtml(w.example)}</div>`;
+        <div class="prompt-sentence" id="listen-sentence" lang="nb" hidden>${tapHtml(w.example)}</div>`;
     const pool = [...new Set(withExample().filter(x => x.id !== w.id).map(x => x.exampleTranslate))]
         .filter(tr => tr !== w.exampleTranslate);
     t.options = shuffle([w.exampleTranslate, ...shuffle(pool).slice(0, 3)]);

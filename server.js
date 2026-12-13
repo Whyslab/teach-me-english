@@ -469,8 +469,8 @@ const UPSERT_SQL = `
         addedAt = excluded.addedAt, pos = excluded.pos,
         gender = excluded.gender, forms = excluded.forms,
         mnemonic = COALESCE(excluded.mnemonic, words.mnemonic),
-        fsrsS = COALESCE(excluded.fsrsS, words.fsrsS),
-        fsrsD = COALESCE(excluded.fsrsD, words.fsrsD)`;
+        fsrsS = excluded.fsrsS,
+        fsrsD = excluded.fsrsD`;
 
 function wordParams(w) {
     return [
@@ -495,9 +495,11 @@ function wordParams(w) {
         // NULL, и запоминалка на сервере остаётся (COALESCE в UPSERT_SQL);
         // пустая строка — очистить.
         typeof w.mnemonic === 'string' ? w.mnemonic.slice(0, 300) : null,
-        // Как mnemonic: нет поля (старый клиент) — NULL, серверное остаётся.
-        typeof w.fsrsS === 'number' ? w.fsrsS : null,
-        typeof w.fsrsD === 'number' ? w.fsrsD : null,
+        // Нет поля (старый клиент, страница из кеша) — 0, а не «оставить как
+        // было»: старый клиент мог ответить на слово, и прежнее состояние уже
+        // не совпадает с историей. 0 — клиент восстановит его из истории.
+        typeof w.fsrsS === 'number' ? w.fsrsS : 0,
+        typeof w.fsrsD === 'number' ? w.fsrsD : 0,
     ];
 }
 

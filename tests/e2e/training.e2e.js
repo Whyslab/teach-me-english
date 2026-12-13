@@ -331,6 +331,18 @@ test('listening: a sentence plays, the translation is chosen, then the sentence 
     assert.match(await page.textContent('#tr-feedback'), /Верно/);
     assert.ok(await page.isVisible('#listen-sentence'));
     assert.equal(await page.isVisible('#tr-source'), false);
+    // Нажми на слово — услышишь: слово звучит, перевод внизу (чужое слово — через поиск).
+    await page.route('**/api/word/suggest', r => r.fulfill({ json: { original: 'ordet', translate: 'ТЕСТ-ПЕРЕВОД' } }));
+    const words = await page.$$eval('#listen-sentence .tw', bs => bs.map(b => b.dataset.t));
+    assert.deepStrictEqual(words.join(' '), heard.replace(/[^\p{L}\p{M}\s'’-]/gu, '').trim().split(/\s+/).join(' '));
+    const n = await page.evaluate(() => window.__played.length);
+    await page.click('#listen-sentence .tw >> nth=0');
+    await page.waitForFunction((n) => window.__played.length > n, n);
+    assert.equal((await page.evaluate(() => window.__played)).at(-1), words[0]);
+    await page.waitForFunction(() => /—/.test(document.getElementById('toast-container')?.textContent || ''));
+    // Своё слово (и его форма: Mannen → en mann) — перевод из словаря; чужое — из поиска (ordet).
+    assert.match(await page.textContent('#toast-container'), /\S+ — \S+/);
+    assert.equal(await page.isVisible('#listen-sentence'), true, 'the sentence stays, the task does not move on');
     assert.deepStrictEqual(errors, []);
     await page.keyboard.press('Escape');
     await context.close();
@@ -729,4 +741,51 @@ test('lesson screen: «?» opens the keys help; Esc closes it without quitting; 
         await context.close();
         await own.cleanup();
     }
+});
+
+test('a word shared to the app (?add=) opens «New word» with it and looks it up; the address is cleaned', async () => {
+    const { page, context, errors } = await openApp(browser, server);
+    await page.route('**/api/word/suggest', r => r.fulfill({ json: { original: 'flink', translate: 'способный', pos: 'adj' } }));
+    await page.goto(`${server.url}/?add=${encodeURIComponent('«flink»')}`);
+    await page.waitForSelector('#add-modal.open');
+    assert.equal(await page.inputValue('#add-no'), 'flink');
+    await page.waitForFunction(() => document.getElementById('add-ru').value === 'способный');
+    assert.doesNotMatch(page.url(), /add=/);
+    await page.reload();
+    await page.waitForTimeout(500);
+    assert.equal(await page.isVisible('#add-modal'), false, 'a reload does not open it again');
+    assert.deepStrictEqual(errors, []);
+    await context.close();
+});
+
+test('«In headphones»: Russian word, a pause, then the Norwegian word is spoken; pause and Esc stop the sound', async () => {
+    const { page, context, errors } = await openApp(browser, server);
+    await page.click('[data-action="open-handsfree"]');
+    await page.waitForSelector('#hf-modal.open');
+    await page.selectOption('#hf-gap', '2000');
+    await page.click('#hf-play');
+    await page.waitForFunction(() => document.getElementById('hf-ru').textContent.length > 0 && !/Старт/.test(document.getElementById('hf-ru').textContent));
+    const ru = await page.textContent('#hf-ru');
+    const word = await page.evaluate((ru) => {
+        const w = JSON.parse(localStorage.getItem('myWords')).find(x => x.translate === ru);
+        return w && w.original;
+    }, ru);
+    assert.ok(word, `the Russian side belongs to a word: ${ru}`);
+    assert.equal(await page.textContent('#hf-no'), '', 'the answer waits for the pause');
+    await page.waitForFunction(() => document.getElementById('hf-no').textContent.length > 0, null, { timeout: 15000 });
+    await page.waitForFunction((w) => window.__played.filter(t => t.includes(w)).length >= 2, word.replace(/^(en|ei|et|å) /, ''), { timeout: 15000 });
+    assert.equal(await page.textContent('#hf-play'), 'Пауза');
+    await page.click('#hf-play');
+    assert.match(await page.textContent('#hf-play'), /Продолжить|Старт/);
+    const n = await page.evaluate(() => window.__played.length);
+    await page.waitForTimeout(4500);
+    assert.equal(await page.evaluate(() => window.__played.length), n, 'nothing plays on pause');
+    await page.click('#hf-play');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#hf-modal:not(.open)', { state: 'attached' });
+    const m = await page.evaluate(() => window.__played.length);
+    await page.waitForTimeout(6000);
+    assert.equal(await page.evaluate(() => window.__played.length), m, 'nothing plays after closing');
+    assert.deepStrictEqual(errors, []);
+    await context.close();
 });

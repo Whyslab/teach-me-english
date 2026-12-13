@@ -203,6 +203,9 @@ export function prefetchSpeech(text) {
     fetch(url).catch(() => prefetched.delete(url));
 }
 
+// Для режима «в наушниках» (handsfree.js): адрес звука Piper и есть ли он.
+export function serverTtsUrl(text) { return serverTts ? ttsUrl(text, speechRate()) : null; }
+
 // options.rate — проверить скорость до сохранения настроек.
 export function speak(text, options = {}) {
     if (state.settings.muted || !text) return;

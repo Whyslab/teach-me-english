@@ -808,3 +808,20 @@ test('a word sent without the mnemonic field keeps the stored one; an empty stri
   got = (await request(app).get('/api/words').expect(200)).body.find(w => w.id === 951);
   assert.equal(got.mnemonic, '');
 });
+
+// FSRS: старый клиент (страница из кеша) не шлёт fsrsS/fsrsD. Его ответ мог
+// изменить историю — прежнее состояние сервера тогда неверно, его надо сбросить
+// (клиент восстановит из истории), а не оставить (ревью 13.12).
+test('FSRS state: kept when sent, reset to 0 when an old client omits it, junk refused', async () => {
+  const w = { id: 7001, original: 'fsrs', translate: 'тест', level: 1, nextReview: 0, tags: [], history: [{ ts: 1, q: 2 }], fsrsS: 3.5, fsrsD: 5 };
+  await request(app).post('/api/words/batch').send({ upserts: [w] }).expect(200);
+  let got = (await request(app).get('/api/words').expect(200)).body.find(x => x.id === 7001);
+  assert.deepStrictEqual([got.fsrsS, got.fsrsD], [3.5, 5]);
+  const { fsrsS, fsrsD, ...old } = w;
+  await request(app).post('/api/words/batch').send({ upserts: [{ ...old, history: [...w.history, { ts: 2, q: 0 }] }] }).expect(200);
+  got = (await request(app).get('/api/words').expect(200)).body.find(x => x.id === 7001);
+  assert.deepStrictEqual([got.fsrsS, got.fsrsD], [0, 0]);
+  const bad = await request(app).post('/api/words/batch').send({ upserts: [{ ...w, fsrsD: 42 }] }).expect(400);
+  assert.equal(bad.body.field, 'fsrs');
+  await request(app).post('/api/words/batch').send({ deletes: [7001] }).expect(200);
+});

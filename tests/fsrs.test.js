@@ -128,7 +128,7 @@ test('migration plan: the date follows FSRS from the last answer; a forgotten wo
     const srs = await load('srs.js');
     const fsrs = await load('fsrs.js');
     const hist = [{ ts: T0, q: 2 }, { ts: T0 + 3 * DAY, q: 2 }];
-    const p = plan({ id: 1, history: JSON.stringify(hist), nextReview: 5, sm2Interval: 6, level: 3 }, srs, fsrs);
+    const p = plan({ id: 1, history: JSON.stringify(hist), nextReview: 5, sm2Interval: 6, level: 3 }, srs, fsrs, Date.now(), NO_FUZZ);
     assert.equal(p.nextReview, T0 + 3 * DAY + p.sm2Interval * DAY);
     assert.equal(p.sm2Interval, fsrs.intervalDays(srs.fsrsFromHistory(hist).s));
     const forgot = plan({ id: 2, history: JSON.stringify([...hist, { ts: T0 + 9 * DAY, q: 0 }]), nextReview: 777, sm2Interval: 1, level: 0 }, srs, fsrs);
@@ -136,4 +136,27 @@ test('migration plan: the date follows FSRS from the last answer; a forgotten wo
     assert.ok(forgot.fsrsS > 0);
     assert.equal(plan({ id: 3, history: '[]', nextReview: 1 }, srs, fsrs), null);
     assert.equal(plan({ id: 4, history: '{broken', nextReview: 1 }, srs, fsrs), null);
+});
+
+test('guesses from options do not make a word «hard» forever; they only grow it slower', async () => {
+    const { sm2 } = await load('srs.js');
+    const guess = fresh(), know = fresh();
+    let tg = T0, tk = T0;
+    for (let i = 0; i < 6; i++) {
+        sm2(guess, 2, tg, NO_FUZZ, { easy: true }); tg = guess.nextReview;
+        sm2(know, 2, tk, NO_FUZZ); tk = know.nextReview;
+    }
+    assert.ok(Math.abs(guess.fsrsD - know.fsrsD) < 1e-6, `D ${guess.fsrsD} vs ${know.fsrsD}`);
+    assert.ok(guess.fsrsD < 6, 'not drifting towards 10');
+    assert.ok(guess.fsrsS < know.fsrsS);
+});
+
+test('a repeat later the same day does not move the due date', async () => {
+    const { sm2 } = await load('srs.js');
+    const w = fresh();
+    sm2(w, 2, T0, NO_FUZZ);
+    sm2(w, 2, w.nextReview, NO_FUZZ);
+    const due = w.nextReview;
+    sm2(w, 2, w.history.at(-1).ts + 5 * 60 * 60 * 1000, NO_FUZZ);   // игра через 5 часов
+    assert.equal(w.nextReview, due);
 });

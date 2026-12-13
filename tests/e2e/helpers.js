@@ -134,7 +134,14 @@ async function openAdd(page) {
 async function openImport(page) {
     await goView(page, 'today');
     await page.click('[data-action="open-settings"] >> visible=true');
-    await page.click('#settings-modal [data-action="open-import"]');
+    // Окно выезжает снизу; «Импорт» — ниже края прокрутки. Клик во время
+    // анимации попадал в «Сохранить» или «Опасную зону»: сперва дождаться
+    // конца анимации, потом прокрутить к кнопке.
+    await page.waitForSelector('#settings-modal.open');
+    await page.locator('#settings-modal').evaluate(el => Promise.all(el.getAnimations({ subtree: true }).map(a => a.finished)));
+    const imp = page.locator('#settings-modal [data-action="open-import"]');
+    await imp.scrollIntoViewIfNeeded();
+    await imp.click();
     await page.waitForSelector('#import-modal.open');
 }
 

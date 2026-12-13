@@ -146,6 +146,7 @@
             </div>
             <div class="mode-grid">
                 <button class="mode-tile" data-action="start-write" title="Направление переключается кнопкой режима внутри тренировки"><span class="mode-ic c1"><svg class="ic"><use href="#i-pencil"/></svg></span><b>Письмо</b><small>RU ↔ NO</small></button>
+                <button class="mode-tile" data-action="open-handsfree" title="Русское слово — пауза, чтобы вспомнить — норвежское. Руки и глаза свободны"><span class="mode-ic c4"><svg class="ic"><use href="#i-volume"/></svg></span><b>В наушниках</b><small>слушай и вспоминай</small></button>
                 <button class="mode-tile" data-action="start-dictation" title="Слово звучит — пишешь его по-норвежски"><span class="mode-ic c2"><svg class="ic"><use href="#i-headphones"/></svg></span><b>Диктант</b><small>слушай и пиши</small></button>
                 <button class="mode-tile" data-action="start-quiz"><span class="mode-ic c3"><svg class="ic"><use href="#i-target"/></svg></span><b>Угадай из 4</b><small>выбор перевода</small></button>
                 <button class="mode-tile" data-action="start-gender"><span class="mode-ic c4"><svg class="ic"><use href="#i-tag"/></svg></span><b>Род</b><small>en · ei · et</small></button>
@@ -632,6 +633,25 @@
         <button id="results-more" class="btn btn-primary btn-lg wide" data-action="next-lesson" hidden>Ещё урок</button>
         <button id="results-game" class="btn btn-ghost btn-lg wide" data-action="play-blitz" hidden><svg class="ic"><use href="#i-clock"/></svg>Молния 60 с?</button>
         <button id="results-done" class="btn btn-primary btn-lg wide" data-action="close-results">Готово</button>
+    </div>
+</div>
+
+<div id="hf-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="hf-title">
+    <div class="modal-inner sheet">
+        <div class="modal-title"><span id="hf-title">В наушниках</span><button class="modal-close" data-action="hf-stop" aria-label="Закрыть"><svg class="ic"><use href="#i-x"/></svg></button></div>
+        <p class="muted hf-note" id="hf-note">Звучит русское слово — вспомни норвежское за паузу — потом его скажет голос. Расписание не меняется.</p>
+        <div class="hf-stage" aria-live="polite">
+            <div class="hf-ru" id="hf-ru"></div>
+            <div class="hf-no" id="hf-no" lang="nb"></div>
+            <div class="muted hf-count" id="hf-count"></div>
+        </div>
+        <label class="hf-pause">Пауза на вспоминание
+            <select id="hf-gap"><option value="2000">2 с</option><option value="3500" selected>3,5 с</option><option value="5000">5 с</option></select>
+        </label>
+        <div class="hf-actions">
+            <button id="hf-play" class="btn btn-primary btn-lg" data-action="hf-toggle">Старт</button>
+            <button class="btn btn-ghost btn-lg" data-action="hf-next">Дальше</button>
+        </div>
     </div>
 </div>
 

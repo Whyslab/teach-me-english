@@ -2,6 +2,7 @@
 import { state } from './store.js';
 import { displayWord, formsHtml, lookupUrls } from './norsk.js';
 import { escapeHtml } from './util.js';
+import { tapHtml } from './reading-core.js';
 import { $ } from './ui.js';
 import { t } from './session.js';
 
@@ -44,7 +45,7 @@ export function renderCard(w) {
     const forms = formsHtml(w);
     $('card-forms').innerHTML = forms;
     $('card-forms').hidden = !forms;
-    $('card-example').textContent = w.example || '';
+    $('card-example').innerHTML = tapHtml(w.example || '');
     $('card-example-translate').textContent = w.exampleTranslate || '';
     $('card-example-block').hidden = !w.example;
     $('card-hint').textContent =

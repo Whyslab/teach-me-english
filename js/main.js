@@ -26,6 +26,9 @@ import { openTatoeba, tatoebaActions } from './tatoeba.js';
 import { readingActions, onReadingAdded } from './reading.js';
 import { clientLog } from './log.js';
 import { logActions, openLog } from './logview.js';
+import { tapActions } from './tapword.js';
+import { handsfreeActions } from './handsfree.js';
+import { sharedWord, withoutShareParams, SHARE_MAX_WORDS } from './share.js';
 
 // ---------------------------------------------------------------------------
 // Добавление слова
@@ -165,6 +168,23 @@ async function suggestForAdd({ typing = false } = {}) {
     setAddStatus(`${what}${d.inDictionary ? ' · род и формы из Ordbøkene' : ''}. Проверь и добавляй.`, d.translate ? 'ok' : 'warn');
 }
 
+// Слово, присланное через «Поделиться» (share.js): окно «Новое слово» с ним
+// и сразу поиск перевода — остаётся нажать «Добавить».
+function receiveShared() {
+    const params = new URLSearchParams(location.search);
+    if (!['add', 'share_text', 'share_title', 'share_url'].some(k => params.has(k))) return;
+    history.replaceState(history.state, '', withoutShareParams(location.href));
+    const word = sharedWord(params);
+    clientLog.info('share.received', word ? 'слово' : 'не слово', { ctx: { words: word ? word.split(' ').length : 0 } });
+    if (!word) {
+        showToast(`Поделись словом или короткой фразой (до ${SHARE_MAX_WORDS} слов) — длинный текст удобнее вставить в «Добавить много слов».`, 'info', 7000);
+        return;
+    }
+    $('add-no').value = word;
+    openAdd();
+    suggestForAdd();
+}
+
 function openAdd() {
     openModal('add-modal');
     if (!$('add-no').value.trim()) setAddStatus('Напиши слово — перевод, род и пример подставятся сами.');
@@ -254,6 +274,8 @@ const actions = {
     ...tatoebaActions,
     ...readingActions,
     ...logActions,
+    ...tapActions,
+    ...handsfreeActions,
     'open-log'() { closeModal('settings-modal'); openLog(); },
     'add-word'() { addWord(); },
     'open-add'() { openAdd(); },
@@ -470,6 +492,7 @@ async function init() {
     const shortcut = new URLSearchParams(location.search).get('action');
     if (shortcut === 'train') actions['start-lesson']();
     if (shortcut === 'add') openAdd();
+    receiveShared();
 }
 
 // ---------------------------------------------------------------------------

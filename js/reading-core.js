@@ -56,6 +56,22 @@ export function ownWord(token, words) {
     return lookupMap(words)(token);
 }
 
+// Предложение в тренировке → разметка «нажми на слово — услышишь»: каждое
+// слово — кнопка (без табуляции: Tab в тренировке занят, а всё предложение
+// и так озвучивает кнопка рядом), знаки — как есть.
+const WORD_RE = /([\p{L}\p{M}]+(?:[-'’][\p{L}\p{M}]+)*)/u;
+export function tapHtml(text) {
+    return String(text ?? '').split(WORD_RE).map((part, i) => i % 2 === 0
+        ? escapeHtml(part)
+        : `<button type="button" class="tw" tabindex="-1" data-action="tap-word" data-t="${escapeAttr(part)}">${escapeHtml(part)}</button>`).join('');
+}
+
+// Подпись внизу после нажатия: «et hus — дом».
+export function tapLine(token, found) {
+    if (!found) return `${token} — перевода не нашёл`;
+    return `${found.original || token} — ${found.translate}`;
+}
+
 // Текст → разметка: каждое слово — кнопка; свои слова подчёркнуты.
 export function readingHtml(body, words) {
     const find = lookupMap(words);

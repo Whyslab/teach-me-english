@@ -65,10 +65,15 @@ function shortTermStability(s, g) {
 
 // Новое состояние { s, d } после ответа с оценкой g через t дней после
 // прошлого ответа. state = null — первый ответ. t = 0 — повтор в тот же день.
-export function nextState(state, t, g) {
+// neutralD — трудность считать как при «хорошо» (g = 3), а стабильность — по g.
+// Так тренажёр учитывает «угадал из вариантов»: прочность растёт медленнее,
+// но слово от этого не становится «трудным» навсегда (иначе слова, которые
+// учатся играми и выбором из 4, уползали бы к D = 10). Отступление от FSRS.
+export function nextState(state, t, g, { neutralD = false } = {}) {
     if (!(g >= 1 && g <= 4)) throw new RangeError(`оценка FSRS ${g}`);
+    const gd = neutralD && g > 1 ? 3 : g;
     if (!state || !(state.s > 0) || !(state.d >= 1)) {
-        return { s: initStability(g), d: clamp(initDifficulty(g), 1, 10) };
+        return { s: initStability(g), d: clamp(initDifficulty(gd), 1, 10) };
     }
     const { s, d } = state;
     const days = Math.max(0, t);
@@ -78,7 +83,7 @@ export function nextState(state, t, g) {
         const floor = round8(s / Math.exp(W[17] * W[18]));
         ns = clamp(floor, S_MIN, forgetStability(d, s, retrievability(days, s)));
     } else ns = recallStability(d, s, retrievability(days, s), g);
-    return { s: ns, d: nextDifficulty(d, g) };
+    return { s: ns, d: nextDifficulty(d, gd) };
 }
 
 // Ответ тренажёра → оценка FSRS. quality: 0 «не помню», 1 «помню с ошибкой»

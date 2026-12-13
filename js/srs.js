@@ -67,7 +67,7 @@ export function fsrsFromHistory(history = []) {
     let prev = 0;
     for (const h of [...history].filter(x => x && Number.isFinite(x.ts)).sort((a, b) => a.ts - b.ts)) {
         if (h.r) { if (st) st = nextState(st, 0, 3); }
-        else st = nextState(st, st ? dayGap(prev, h.ts) : 0, gradeOf(h.q, Boolean(h.e)));
+        else st = nextState(st, st ? dayGap(prev, h.ts) : 0, gradeOf(h.q, Boolean(h.e)), { neutralD: Boolean(h.e) && h.q > 0 });
         prev = h.ts;
     }
     return st;
@@ -108,7 +108,10 @@ export function sm2(word, quality, now = Date.now(), random = Math.random, { eas
             if (st) storeFsrs(word, nextState(st, 0, 3));
             pushHistory(word, { ts: now, q: quality, ef: Math.round(word.sm2EF * 100) / 100, r: 1 });
         } else {
-            word.nextReview = now + word.sm2Interval * DAY_MS;
+            // Повтор уже отвеченного слова (игра, второе задание) срок не
+            // сдвигает: он считается от ответа, который двигал расписание.
+            const base = word.history?.[word.history.length - 1]?.ts ?? now;
+            word.nextReview = base + word.sm2Interval * DAY_MS;
         }
         return word;
     }
@@ -116,7 +119,7 @@ export function sm2(word, quality, now = Date.now(), random = Math.random, { eas
     // FSRS: состояние до ответа (у старых слов — из истории) и после.
     const before = fsrsState(word) || fsrsFromHistory(word.history);
     const last = word.history?.[word.history.length - 1];
-    const fsrs = nextState(before, before && last ? dayGap(last.ts, now) : 0, gradeOf(quality, easy));
+    const fsrs = nextState(before, before && last ? dayGap(last.ts, now) : 0, gradeOf(quality, easy), { neutralD: easy && quality > 0 });
     storeFsrs(word, fsrs);
 
     if (quality === 0) {
@@ -323,7 +326,7 @@ export function byUrgency(reviews, now = Date.now()) {
     return shuffle(reviews).sort((a, b) => score.get(b) - score.get(a));
 }
 
-// Долг после перерыва: сколько разобрать сегодня, чтобы долг ушёл за пару
+// Долг (обычно после перерыва): сколько разобрать сегодня, чтобы долг ушёл за пару
 // дней и урок не казался бесконечным. Меньше BACKLOG_MIN — не долг.
 // done — сколько слов уже повторено сегодня.
 export const BACKLOG_MIN = 40;
