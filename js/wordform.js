@@ -3,6 +3,7 @@
 // списке, и грамматические поля там было не показать.
 import { GENDERS, POS, NOUN_FORMS, VERB_FORMS, ADJ_FORMS, formsFor, formsLine, guessNounForms, guessAdjForms } from './norsk.js';
 import { sanitizeTags, escapeHtml } from './util.js';
+import { clientLog } from './log.js';
 
 const LETTERS = ['æ', 'ø', 'å'];
 
@@ -169,8 +170,12 @@ const lookups = new Map();
 function lookupWord(raw) {
     if (!lookups.has(raw)) {
         const job = fetch(`/api/ordbok?w=${encodeURIComponent(raw)}`, { signal: AbortSignal.timeout(15000) })
-            .then(res => (res.ok ? res.json() : null))
-            .catch(() => null);
+            .then(res => {
+                // 404 — слова нет в словаре, это не сбой.
+                if (!res.ok && res.status !== 404) clientLog.warn('ordbok.failed', `HTTP ${res.status}`, { rid: res.headers.get('X-Request-Id'), ctx: { word: raw } });
+                return res.ok ? res.json() : null;
+            })
+            .catch((err) => { clientLog.warn('ordbok.offline', err, { ctx: { word: raw } }); return null; });
         lookups.set(raw, job);
         // Неудачу (сеть) не запоминаем — следующая попытка спросит снова.
         job.then(d => { if (!d) lookups.delete(raw); });

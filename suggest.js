@@ -10,6 +10,7 @@ const rateLimit = require('express-rate-limit');
 const ordbok = require('./ordbok');
 const ai = require('./ai');
 const lingu = require('./lingu');
+const { log } = require('./log');
 
 const GENDER_OF = { en: 'm', ei: 'f', et: 'n' };
 
@@ -70,9 +71,15 @@ const limiter = rateLimit({ windowMs: 60 * 1000, max: 60 });
 router.post('/api/word/suggest', limiter, async (req, res) => {
     const w = typeof req.body?.word === 'string' ? req.body.word.trim() : '';
     if (!w || w.length > 70) return res.status(400).json({ error: 'word: слово или выражение, до 70 символов' });
+    const t0 = Date.now();
     try {
-        res.json(await suggest(w));
+        const out = await suggest(w);
+        // Что нашлось: по журналу видно, когда подсказка пришла пустой и почему.
+        log.info('suggest', { rid: req.rid, word: w, ms: Date.now() - t0, dictionary: out.inDictionary,
+            translate: out.source || 'нет', example: Boolean(out.example) });
+        res.json(out);
     } catch (err) {
+        log.warn('suggest.failed', { rid: req.rid, word: w, err });
         res.status(502).json({ error: err.message });
     }
 });

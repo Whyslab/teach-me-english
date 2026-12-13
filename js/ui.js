@@ -1,6 +1,7 @@
 // Общие элементы интерфейса: тосты, подтверждения, модальные окна, звук, речь.
 import { escapeHtml } from './util.js';
 import { state } from './store.js';
+import { clientLog } from './log.js';
 
 export const $ = (id) => document.getElementById(id);
 
@@ -184,7 +185,9 @@ export async function initSpeech() {
     try {
         const res = await fetch('/api/tts/status');
         serverTts = res.ok && (await res.json()).available === true;
-    } catch {
+        if (!serverTts) clientLog.info('tts.browser_voice', `сервер без Piper (HTTP ${res.status})`);
+    } catch (err) {
+        clientLog.warn('tts.status_offline', err);
         serverTts = false;
     }
     return serverTts;
@@ -208,8 +211,14 @@ export function speak(text, options = {}) {
     if (serverTts) {
         const audio = new Audio(ttsUrl(text, rate));
         currentAudio = audio;
-        audio.play().catch(() => {
+        audio.play().catch((err) => {
             // Сервер не смог синтезировать — говорим браузерным голосом.
+            // NotAllowedError — браузер не дал играть без нажатия (iPhone): не сбой.
+            // AbortError — звук остановили следующим: тоже не сбой.
+            if (err?.name !== 'AbortError') {
+                clientLog.report(err?.name === 'NotAllowedError' ? 'info' : 'warn', 'tts.play_failed', err,
+                    { ctx: { chars: String(text).length, media: audio.error?.code } });
+            }
             if (currentAudio === audio) browserSpeak(text, rate);
         });
         return;

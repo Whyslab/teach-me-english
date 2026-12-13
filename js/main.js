@@ -24,6 +24,8 @@ import { initLayoutFix } from './layout.js';
 import { shotActions, initShot } from './shot.js';
 import { openTatoeba, tatoebaActions } from './tatoeba.js';
 import { readingActions, onReadingAdded } from './reading.js';
+import { clientLog } from './log.js';
+import { logActions, openLog } from './logview.js';
 
 // ---------------------------------------------------------------------------
 // Добавление слова
@@ -111,7 +113,10 @@ function fetchSuggestion(word) {
         const job = fetch('/api/word/suggest', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ word }), signal: AbortSignal.timeout(50000),
-        }).then(r => (r.ok ? r.json() : { failed: r.status })).catch(() => ({ failed: 0 }));
+        }).then(r => {
+            if (!r.ok) clientLog.warn('suggest.failed', `HTTP ${r.status}`, { rid: r.headers.get('X-Request-Id'), ctx: { word } });
+            return r.ok ? r.json() : { failed: r.status };
+        }).catch((err) => { clientLog.warn('suggest.offline', err, { ctx: { word } }); return { failed: 0 }; });
         suggestCache.set(word, job);
         job.then(d => { if (d.failed !== undefined) suggestCache.delete(word); });
         if (suggestCache.size > 100) suggestCache.delete(suggestCache.keys().next().value);
@@ -248,6 +253,8 @@ const actions = {
     ...shotActions,
     ...tatoebaActions,
     ...readingActions,
+    ...logActions,
+    'open-log'() { closeModal('settings-modal'); openLog(); },
     'add-word'() { addWord(); },
     'open-add'() { openAdd(); },
     'go'(el) { showView(el.dataset.view, { user: true }); },
@@ -316,11 +323,18 @@ document.addEventListener('click', (e) => {
     if (!el || el.disabled) return;
     const fn = actions[el.dataset.action];
     if (!fn) {
-        console.warn('Нет действия', el.dataset.action);
+        clientLog.warn('ui.no_action', el.dataset.action);
         return;
     }
     if (el.tagName !== 'A') e.preventDefault();
-    fn(el, e);
+    // Ошибка в обработчике кнопки — в журнал с названием действия; сам
+    // обработчик может быть async — его отказ ловим тоже.
+    try {
+        const r = fn(el, e);
+        if (r && typeof r.catch === 'function') r.catch(err => clientLog.error('ui.action_failed', err, { ctx: { action: el.dataset.action } }));
+    } catch (err) {
+        clientLog.error('ui.action_failed', err, { ctx: { action: el.dataset.action } });
+    }
 });
 
 // Кнопки æ ø å не должны забирать фокус у поля ввода.
@@ -412,7 +426,6 @@ function initPracticeToggle() {
 
 async function init() {
     setWriteErrorHandler((e) => {
-        console.error(e);
         showToast(e?.name === 'QuotaExceededError'
             ? 'Хранилище браузера переполнено — сделай бэкап и удали лишнее.'
             : 'Не удалось сохранить данные в браузере.', 'error', 6000);
@@ -489,7 +502,7 @@ if ('serviceWorker' in navigator) {
                     }
                 });
             });
-        }).catch(err => console.warn('[PWA] SW:', err));
+        }).catch(err => clientLog.warn('sw.register_failed', err));
     });
 }
 
@@ -507,6 +520,8 @@ window.addEventListener('pagehide', () => {
         // около 64 КБ, и после большого пакета слов оно могло бы не влезть.
         if (stateBody) navigator.sendBeacon?.('/api/state', new Blob([stateBody], { type: 'application/json' }));
         if (body) navigator.sendBeacon?.('/api/words/batch', new Blob([body], { type: 'application/json' }));
+        const logs = clientLog.beaconBody();
+        if (logs && navigator.sendBeacon?.('/api/client-log', new Blob([logs], { type: 'text/plain' }))) clientLog.dropBeaconed();
     } catch { /* ignore */ }
 });
 
@@ -526,4 +541,19 @@ document.addEventListener('visibilitychange', async () => {
     }
 });
 
-init();
+// ---------------------------------------------------------------------------
+// Журнал: необработанные ошибки страницы и отправка на сервер
+// ---------------------------------------------------------------------------
+window.addEventListener('error', (e) => {
+    // Ошибка загрузки картинки/скрипта приходит без e.error и message — пропускаем.
+    if (!e.message && !e.error) return;
+    clientLog.error('page.error', e.error || e.message, { ctx: { at: `${String(e.filename || '').split('/').pop()}:${e.lineno}:${e.colno}` } });
+});
+window.addEventListener('unhandledrejection', (e) => {
+    clientLog.error('page.unhandled_rejection', e.reason);
+});
+// Отправка: сразу после загрузки, раз в минуту и при возврате сети.
+setInterval(() => clientLog.flush(), 60_000);
+window.addEventListener('online', () => clientLog.flush({ force: true }));
+
+init().catch(err => clientLog.error('app.init_failed', err)).finally(() => clientLog.flush({ force: true }));

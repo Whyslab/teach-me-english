@@ -11,6 +11,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { log, mark } = require('./log');
 
 const list = (v, def) => (v || def).split(',').map(s => s.trim()).filter(Boolean);
 
@@ -53,14 +54,27 @@ const deps = { fetch: (...args) => fetch(...args) };
 
 // Спрашивает модели по очереди, пока одна не вернёт разбираемый JSON,
 // прошедший check. Возвращает { data, model } или бросает последнюю ошибку.
-async function ask(models, content, check, { maxTokens = 2500, temperature = 0.1 } = {}) {
+// op — что спрашиваем (для журнала): describe, screenshot, check, mnemonic…
+// В журнал: каждая неудачная модель (warn) — видно, какая подвела и чем;
+// удача — какой моделью, за сколько и с какой попытки; провал всех — warn.
+async function ask(models, content, check, { maxTokens = 2500, temperature = 0.1, op = 'ask' } = {}) {
     const key = readKey();
-    if (!key) throw new Error('ИИ не настроен');
-    const deadline = Date.now() + config.budgetMs;
+    if (!key) {
+        log.debug('ai.disabled', { op });
+        throw new Error('ИИ не настроен');
+    }
+    const t0 = Date.now();
+    const deadline = t0 + config.budgetMs;
     let lastErr = new Error('нет моделей');
+    let tries = 0;
     for (const model of models) {
         const left = deadline - Date.now();
-        if (left < 3000) break;
+        if (left < 3000) {
+            log.warn('ai.budget_exhausted', { op, tries, ms: Date.now() - t0, skipped: models.slice(tries).join(',') });
+            break;
+        }
+        tries++;
+        const tm = Date.now();
         try {
             const res = await deps.fetch(`${config.url}/v1/chat/completions`, {
                 method: 'POST',
@@ -72,11 +86,17 @@ async function ask(models, content, check, { maxTokens = 2500, temperature = 0.1
             const body = await res.json();
             const data = extractJson(body?.choices?.[0]?.message?.content);
             if (!check(data)) throw new Error(`${model}: ответ не по форме`);
-            return { data, model: res.headers?.get?.('x-routed-via') || model };
+            const via = res.headers?.get?.('x-routed-via') || model;
+            log.info('ai.ok', { op, model: via, ms: Date.now() - tm, total: Date.now() - t0, tries });
+            mark('ai', true, { ms: Date.now() - t0 });
+            return { data, model: via };
         } catch (err) {
             lastErr = err;
+            log.warn('ai.model_failed', { op, model, ms: Date.now() - tm, err });
         }
     }
+    log.warn('ai.failed', { op, tries, ms: Date.now() - t0, err: lastErr });
+    mark('ai', false, { err: `${op}: ${lastErr.message}` });
     throw lastErr;
 }
 
@@ -112,7 +132,7 @@ async function describeWords(words) {
     const clean = words.map(w => str(w, 100)).filter(Boolean);
     if (!clean.length) return { model: '', items: [] };
     const { data, model } = await ask(config.textModels, WORDS_PROMPT + JSON.stringify(clean),
-        (d) => itemsOk(d) && d.items.length > 0, { maxTokens: 300 + 160 * clean.length });
+        (d) => itemsOk(d) && d.items.length > 0, { maxTokens: 300 + 160 * clean.length, op: 'describe' });
     const items = data.items.map(cleanItem);
     // Модель может переставить слова, пропустить или убрать артикль
     // («en uttale» → «uttale»). Сопоставляем по слову без артикля; по порядку —
@@ -142,7 +162,7 @@ async function readScreenshot(image, mime) {
     const { data, model } = await ask(config.visionModels, [
         { type: 'text', text: SHOT_PROMPT },
         { type: 'image_url', image_url: { url } },
-    ], itemsOk, { maxTokens: 4000 });
+    ], itemsOk, { maxTokens: 4000, op: 'screenshot' });
     const items = data.items.map(cleanItem).filter(it => it.word && /\p{L}/u.test(it.word)).slice(0, 25);
     return { model, items };
 }

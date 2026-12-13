@@ -6,6 +6,8 @@ const fs = require('fs');
 const crypto = require('crypto');
 const https = require('https');
 const rateLimit = require('express-rate-limit');
+const { log, mark } = require('./log');
+const monitor = require('./monitor');
 const app = express();
 // Телефон ходит через tailscale serve — локальный прокси с X-Forwarded-For.
 // Без этого express-rate-limit писал в журнал ValidationError на каждый
@@ -34,8 +36,11 @@ function hostAllowed(header) {
     const name = String(header || '').toLowerCase().replace(/:\d+$/, '');
     return ALLOWED_HOSTS.has(name) || name.endsWith('.ts.net');
 }
+// Журнал запросов — первым, чтобы в него попали и отказы по Host.
+app.use(monitor.requestLogger);
 app.use((req, res, next) => {
     if (hostAllowed(req.headers.host)) return next();
+    log.warn('security.unknown_host', { host: req.headers.host, path: req.path, ip: req.ip });
     res.status(421).json({ error: 'unknown host' });
 });
 
@@ -82,10 +87,10 @@ const limiter = rateLimit({
 
 const db = new sqlite3.Database(DB_PATH, (err) => {
     if (err) {
-        console.error('Ошибка БД:', err.message);
+        log.error('db.open_failed', { db: DB_PATH, err });
         // Без базы служба только отвечала бы 500 на всё — пусть systemd увидит сбой.
         if (require.main === module) process.exit(1);
-    } else if (process.env.NODE_ENV !== 'test') console.log(`Подключено к базе данных SQLite (${DB_PATH}).`);
+    } else log.info('db.open', { db: DB_PATH });
 });
 
 db.exec(`
@@ -101,7 +106,6 @@ const run = (sql, params = []) => new Promise((resolve, reject) => {
 const all = (sql, params = []) => new Promise((resolve, reject) => {
     db.all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows)));
 });
-const quiet = process.env.NODE_ENV === 'test';
 
 // Колонки, которые остались в базах от английской версии (видеофрагменты и
 // фото), и таблица settings от удалённого дневного таймера.
@@ -150,7 +154,7 @@ async function migrate() {
     for (const [col, sql] of migrations) {
         if (cols.has(col)) continue;
         await run(sql);
-        if (!quiet) console.log(`Колонка '${col}' добавлена`);
+        log.info('db.column_added', { col });
     }
 
     // Мёртвые данные английской версии. DROP COLUMN есть в SQLite с 3.35.
@@ -158,9 +162,9 @@ async function migrate() {
         if (!cols.has(col)) continue;
         try {
             await run(`ALTER TABLE words DROP COLUMN ${col}`);
-            if (!quiet) console.log(`Старая колонка '${col}' удалена`);
+            log.info('db.column_dropped', { col });
         } catch (err) {
-            console.warn(`Не удалось удалить колонку '${col}':`, err.message);
+            log.warn('db.column_drop_failed', { col, err });
         }
     }
     await run('DROP TABLE IF EXISTS settings');
@@ -176,11 +180,11 @@ async function migrate() {
     await run('DELETE FROM words WHERE rowid NOT IN (SELECT MAX(rowid) FROM words GROUP BY id)');
     await run('CREATE UNIQUE INDEX IF NOT EXISTS idx_words_id ON words(id)');
     await run('CREATE INDEX IF NOT EXISTS idx_words_next_review ON words(nextReview)');
-    if (!quiet) console.log('База готова.');
+    log.info('db.ready');
 }
 
 const ready = migrate();
-ready.catch(err => console.error('Миграция базы не удалась:', err.message));
+ready.catch(err => log.error('db.migrate_failed', { err }));
 
 // Запросы к словам ждут окончания миграции.
 app.use(['/api/words', '/api/state', '/api/today', '/api/grammar-mistakes'], (req, res, next) => {
@@ -266,6 +270,8 @@ app.get('/api/tatoeba', limiter, (req, res) => {
     const proxyReq = https.request(options, (proxyRes) => {
         if (proxyRes.statusCode !== 200) {
             proxyRes.resume();
+            mark('tatoeba', false, { err: `HTTP ${proxyRes.statusCode}` });
+            log.warn('tatoeba.http', { st: proxyRes.statusCode, word });
             return reply(502, { error: 'Service unavailable' });
         }
         proxyRes.setEncoding('utf8');
@@ -282,19 +288,29 @@ app.get('/api/tatoeba', limiter, (req, res) => {
                 if (!data.results || !Array.isArray(data.results)) {
                     throw new Error('Invalid response format');
                 }
+                mark('tatoeba', true);
                 reply(200, { results: data.results.slice(0, 10) });
             } catch (e) {
+                mark('tatoeba', false, { err: e });
+                log.warn('tatoeba.bad_response', { word, err: e });
                 reply(502, { error: 'Invalid response from service' });
             }
         });
     });
 
     proxyReq.on('error', (e) => {
-        if (!done) console.error('Tatoeba proxy error:', e.message);
+        if (!done) {
+            mark('tatoeba', false, { err: e });
+            log.warn('tatoeba.failed', { word, err: e });
+        }
         reply(502, { error: 'Tatoeba unavailable' });
     });
 
     proxyReq.on('timeout', () => {
+        if (!done) {
+            mark('tatoeba', false, { err: 'timeout' });
+            log.warn('tatoeba.timeout', { word, ms: TATOEBA_TIMEOUT });
+        }
         reply(504, { error: 'timeout' });
         proxyReq.destroy();
     });
@@ -314,6 +330,7 @@ app.use(lingu.router);
 app.use(require('./suggest').router);
 app.use(require('./check').router);
 app.use(require('./coach').router);
+app.use(monitor.router);
 
 app.get('/', (req, res) => {
     res.sendFile(path.join(__dirname, 'index.html'));
@@ -376,17 +393,23 @@ function rowToWord(row) {
 
 app.get('/api/words', (req, res) => {
     db.all("SELECT * FROM words", [], (err, rows) => {
-        if (err) return res.status(500).json({ error: err.message });
+        if (err) {
+            log.error('db.read_failed', { rid: req.rid, err });
+            return res.status(500).json({ error: err.message });
+        }
         res.json(rows.map(rowToWord));
     });
 });
 
-function validateWord(w) {
+// Почему слово не принято — строка для журнала, или '' если всё в порядке.
+// Раньше был только true/false: телефон получал 400 и повторял отправку
+// каждые 30 с, а в журнале не было ни слова о том, какое поле не так.
+function whyInvalid(w) {
     // tags are optional. The previous form ended with `w.tags?.every(...)`,
     // which evaluates to undefined when tags is absent — so a word without
     // tags failed validation, and because /api/sync validates with .every(),
     // a single such word rejected the entire deck with a 400.
-    if (!w || typeof w !== 'object') return false;
+    if (!w || typeof w !== 'object') return 'не объект';
 
     const tagsOk =
         w.tags === undefined ||
@@ -404,13 +427,18 @@ function validateWord(w) {
         w.history === null ||
         (Array.isArray(w.history) && w.history.length <= 100);
 
-    return Boolean(
-        typeof w.id === 'number' && Number.isFinite(w.id) &&
-        typeof w.original === 'string' && w.original.length <= 100 &&
-        typeof w.translate === 'string' && w.translate.length <= 500 &&
-        tagsOk && historyOk && grammarOk &&
-        (w.mnemonic === undefined || w.mnemonic === null || typeof w.mnemonic === 'string')
-    );
+    if (!(typeof w.id === 'number' && Number.isFinite(w.id))) return 'id';
+    if (!(typeof w.original === 'string' && w.original.length <= 100)) return 'original';
+    if (!(typeof w.translate === 'string' && w.translate.length <= 500)) return 'translate';
+    if (!tagsOk) return 'tags';
+    if (!historyOk) return 'history';
+    if (!grammarOk) return 'pos/gender/forms';
+    if (!(w.mnemonic === undefined || w.mnemonic === null || typeof w.mnemonic === 'string')) return 'mnemonic';
+    return '';
+}
+
+function validateWord(w) {
+    return whyInvalid(w) === '';
 }
 
 // Запись в базу — одна транзакция. Одновременные запросы раньше пытались
@@ -490,20 +518,30 @@ app.post('/api/words/batch', async (req, res) => {
     if (upserts.length > MAX_WORDS || deletes.length > MAX_WORDS) {
         return res.status(413).json({ error: 'Payload too large' });
     }
-    if (!upserts.every(validateWord)) {
-        return res.status(400).json({ error: 'Invalid word format' });
+    const bad = upserts.findIndex(w => !validateWord(w));
+    if (bad >= 0) {
+        const w = upserts[bad];
+        log.warn('sync.rejected', { rid: req.rid, why: whyInvalid(w), id: w?.id, word: w?.original, n: upserts.length });
+        mark('sync', false, { err: `слово «${String(w?.original ?? '?').slice(0, 40)}»: ${whyInvalid(w)}` });
+        return res.status(400).json({ error: 'Invalid word format', field: whyInvalid(w), id: typeof w?.id === 'number' ? w.id : null });
     }
     if (!deletes.every(id => typeof id === 'number' && Number.isFinite(id))) {
+        log.warn('sync.rejected', { rid: req.rid, why: 'deletes' });
         return res.status(400).json({ error: 'Invalid id in deletes' });
     }
     try {
         await writeWords({ upserts, deletes });
-        if (!quiet && (upserts.length || deletes.length)) {
-            console.log(`Синхронизировано: изменено ${upserts.length}, удалено ${deletes.length}`);
+        // Удаления — всегда с текстом слов: если слово пропало, по журналу
+        // видно, когда и с какого устройства.
+        if (upserts.length || deletes.length) {
+            log.info('sync.batch', { rid: req.rid, upserts: upserts.length, deletes: deletes.length,
+                deleted: deletes.length ? deletes.slice(0, 20) : undefined, dev: monitor.deviceOf(req.headers['user-agent']) });
         }
+        mark('sync', true);
         res.json({ status: 'success', upserted: upserts.length, deleted: deletes.length });
     } catch (err) {
-        console.error('Ошибка синхронизации:', err.message);
+        log.error('sync.write_failed', { rid: req.rid, upserts: upserts.length, deletes: deletes.length, err });
+        mark('sync', false, { err });
         res.status(500).json({ error: 'Ошибка синхронизации' });
     }
 });
@@ -574,6 +612,7 @@ app.get('/api/today', async (req, res) => {
             minutes: due ? Math.max(1, Math.round((reviews.length + fresh.length * 2) * 8 / 60)) : 0,
         });
     } catch (err) {
+        log.error('today.failed', { rid: req.rid, err });
         res.status(500).json({ error: err.message });
     }
 });
@@ -599,6 +638,7 @@ app.get('/api/grammar-mistakes', async (req, res) => {
         const since = days > 0 ? Date.now() - days * 24 * 60 * 60 * 1000 : 0;
         res.json((await readGrammarMistakes()).filter(m => m.ts >= since));
     } catch (err) {
+        log.error('grammar.read_failed', { rid: req.rid, err });
         res.status(500).json({ error: err.message });
     }
 });
@@ -622,8 +662,10 @@ app.post('/api/grammar-mistakes', async (req, res) => {
     writeQueue = job.catch(() => {});
     try {
         await job;
+        log.info('grammar.mistake', { word: original, kind, key, given, expected });
         res.json({ ok: true });
     } catch (err) {
+        log.error('grammar.write_failed', { rid: req.rid, err });
         res.status(500).json({ error: err.message });
     }
 });
@@ -632,6 +674,7 @@ app.get('/api/state', async (req, res) => {
     try {
         res.json(await readState());
     } catch (err) {
+        log.error('state.read_failed', { rid: req.rid, err });
         res.status(500).json({ error: err.message });
     }
 });
@@ -654,12 +697,17 @@ app.post('/api/state', async (req, res) => {
         const put = (key, value) => run(
             'INSERT INTO app_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
             [key, JSON.stringify(value)]);
+        if (activity && activityEpoch < cur.activityEpoch) {
+            // Устройство не знает о сбросе активности — его дни не берём.
+            log.info('state.stale_activity', { rid: req.rid, epoch: activityEpoch, server: cur.activityEpoch });
+        }
         if (activity && activityEpoch >= cur.activityEpoch) {
             const merged = activityEpoch > cur.activityEpoch ? {} : { ...cur.activity };
             for (const [day, n] of Object.entries(activity)) merged[day] = Math.max(merged[day] || 0, n);
             cur.activity = merged;
             await put('activity', merged);
             if (activityEpoch > cur.activityEpoch) {
+                log.warn('state.activity_replaced', { rid: req.rid, epoch: activityEpoch, days: Object.keys(activity).length });
                 cur.activityEpoch = activityEpoch;
                 await put('activityEpoch', activityEpoch);
             }
@@ -674,7 +722,7 @@ app.post('/api/state', async (req, res) => {
     try {
         res.json(await job);
     } catch (err) {
-        console.error('Ошибка сохранения состояния:', err.message);
+        log.error('state.write_failed', { rid: req.rid, err });
         res.status(500).json({ error: 'Ошибка сохранения состояния' });
     }
 });
@@ -684,7 +732,8 @@ app.post('/api/state', async (req, res) => {
 app.use((err, req, res, next) => {
     if (res.headersSent) return next(err);
     const status = Number(err.status || err.statusCode) || 500;
-    if (status >= 500) console.error('Ошибка запроса:', err.message);
+    if (status >= 500) log.error('http.exception', { rid: req.rid, path: req.path, err });
+    else log.warn('http.bad_request', { rid: req.rid, path: req.path, type: err.type, err: err.message });
     res.status(status).json({ error: status >= 500 ? 'internal error' : (err.type || 'bad request') });
 });
 
@@ -696,11 +745,114 @@ app.use((err, req, res, next) => {
 // его целиком. С тех пор `npm start` и служба systemd молча завершались за
 // треть секунды с кодом 0 — база подключалась, маршруты настраивались, порт
 // никто не слушал. Приложением поэтому ни разу и не пользовались.
+// ---------------------------------------------------------------------------
+// Состояние для /api/health и страницы «Журнал»
+// ---------------------------------------------------------------------------
+// Версия — коммит git, из которого запущен сервер. Читаем файлы .git, а не
+// запускаем git: служба работает в песочнице, и лишний процесс ни к чему.
+function gitVersion() {
+    try {
+        const gitDir = path.join(__dirname, '.git');
+        const head = fs.readFileSync(path.join(gitDir, 'HEAD'), 'utf8').trim();
+        if (!head.startsWith('ref: ')) return head.slice(0, 7);
+        const ref = head.slice(5);
+        try { return fs.readFileSync(path.join(gitDir, ref), 'utf8').trim().slice(0, 7); } catch { /* в packed-refs */ }
+        const line = fs.readFileSync(path.join(gitDir, 'packed-refs'), 'utf8').split('\n').find(l => l.endsWith(' ' + ref));
+        return line ? line.slice(0, 7) : '';
+    } catch { return ''; }
+}
+const VERSION = gitVersion();
+
+function dirStats(dir, re) {
+    try {
+        const files = fs.readdirSync(dir).filter(f => re.test(f));
+        let bytes = 0;
+        let newest = 0;
+        for (const f of files) {
+            const st = fs.statSync(path.join(dir, f));
+            bytes += st.size;
+            newest = Math.max(newest, st.mtimeMs);
+        }
+        return { files: files.length, mb: Math.round(bytes / 104857.6) / 10, newest: Math.round(newest) };
+    } catch { return null; }
+}
+
+const BACKUP_DIR = path.resolve(process.env.BACKUP_DIR || path.join(require('os').homedir(), 'Backups', 'teach-me-norwegian'));
+
+async function healthStats() {
+    await ready;
+    const [{ n: words }] = await all('SELECT COUNT(*) AS n FROM words');
+    const [{ n: due }] = await all('SELECT COUNT(*) AS n FROM words WHERE nextReview <= ?', [Date.now()]);
+    const tts = require('./tts');
+    const backups = dirStats(BACKUP_DIR, /^vocab-.*\.db$/);
+    let dbMB = 0;
+    try { dbMB = Math.round(fs.statSync(DB_PATH).size / 104857.6) / 10; } catch { /* нет файла */ }
+    // Что стоит внимания — простыми словами, для страницы «Журнал».
+    const attention = [];
+    const h = require('./log').health;
+    for (const [name, label] of [['ai', 'ИИ'], ['ordbok', 'Словарь Ordbøkene'], ['tts', 'Озвучка'], ['sync', 'Синхронизация'], ['translator', 'Переводчик']]) {
+        const s = h[name];
+        if (s && s.lastFail > s.lastOk) attention.push(`${label}: последний вызов не удался — ${s.lastError || 'без текста'}`);
+    }
+    if (backups && backups.files && Date.now() - backups.newest > 2 * 24 * 3600e3) attention.push('Бэкап базы старше двух дней');
+    if (backups && backups.files === 0) attention.push('Бэкапов базы нет');
+    const ttsStatus = tts.status();
+    if (!ttsStatus.available) attention.push('Озвучка Piper не установлена — работает голос браузера');
+    return {
+        words, due, dbMB,
+        tts: { ...ttsStatus, cache: dirStats(tts.cacheDir(), /\.wav$/) },
+        ai: { configured: require('./ai').available() },
+        backups,
+        attention,
+    };
+}
+monitor.deps.version = () => VERSION;
+monitor.deps.stats = healthStats;
+
+// Падение процесса — в журнал с текстом и стеком, затем выход: systemd
+// перезапустит службу (Restart=on-failure). Без этого в журнале был только
+// стек от Node без времени и контекста.
 if (require.main === module) {
-    app.listen(PORT, HOST, () => {
-        console.log(`--- СЕРВЕР ЗАПУЩЕН ---`);
-        console.log(`Адрес: http://localhost:${PORT}`);
+    process.on('uncaughtException', (err) => {
+        log.error('crash', { err, stack: err?.stack?.split('\n').slice(0, 6).join(' | ') });
+        process.exit(1);
+    });
+    process.on('unhandledRejection', (err) => {
+        log.error('unhandled_rejection', { err, stack: err?.stack?.split('\n').slice(0, 6).join(' | ') });
     });
 }
 
-module.exports = { hostAllowed, app, db, validateWord, ready };
+if (require.main === module) {
+    const server = app.listen(PORT, HOST, async () => {
+        let words = '?';
+        try { await ready; words = (await all('SELECT COUNT(*) AS n FROM words'))[0].n; } catch { /* ошибка уже в журнале */ }
+        log.info('start', { version: VERSION, node: process.version, addr: `${HOST}:${PORT}`, db: DB_PATH, words,
+            ai: require('./ai').available(), tts: require('./tts').status().mode });
+    });
+    server.on('error', (err) => {
+        log.error('listen_failed', { addr: `${HOST}:${PORT}`, err });
+        process.exit(1);
+    });
+    // Остановка службы: дождаться текущих запросов и закрыть базу — WAL
+    // сливается в основной файл, и бэкап копией файла не ловит полбазы.
+    let stopping = false;
+    const stop = (signal) => {
+        if (stopping) return;
+        stopping = true;
+        log.info('stop', { signal, uptimeS: Math.round(process.uptime()) });
+        const force = setTimeout(() => {
+            log.warn('stop.forced', { why: 'запросы не завершились за 5 с' });
+            process.exit(0);
+        }, 5000);
+        force.unref();
+        server.close(() => db.close((err) => {
+            if (err) log.warn('db.close_failed', { err });
+            process.exit(0);
+        }));
+        server.closeIdleConnections?.();
+    };
+    process.on('SIGTERM', () => stop('SIGTERM'));
+    process.on('SIGINT', () => stop('SIGINT'));
+}
+
+module.exports = { hostAllowed, app, db, validateWord, whyInvalid, ready, healthStats };

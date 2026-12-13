@@ -7,6 +7,7 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const ai = require('./ai');
+const { log } = require('./log');
 
 const str = (v, max) => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ').slice(0, max) : '');
 const unquote = (s) => s.replace(/^["“”„«'’‘]+|["“”»'’‘]+$/g, '').trim();
@@ -46,13 +47,13 @@ function containsWord(sentence, original, forms = []) {
 const deps = {
     aiAvailable: ai.available,
     // Температура выше обычной: «другая ассоциация» и «новый пример» должны отличаться.
-    ask: (content, check, maxTokens) => ai.ask(ai.config.textModels, content, check, { maxTokens, temperature: 0.8 }),
+    ask: (content, check, maxTokens, op) => ai.ask(ai.config.textModels, content, check, { maxTokens, temperature: 0.8, op }),
 };
 
 async function mnemonic(w) {
     const word = { original: str(w.original, 100), translate: str(w.translate, 200) };
     const { data, model } = await deps.ask(MNEMONIC_PROMPT + JSON.stringify(word),
-        (d) => typeof d?.mnemonic === 'string' && d.mnemonic.trim().length >= 3, 300);
+        (d) => typeof d?.mnemonic === 'string' && d.mnemonic.trim().length >= 3, 300, 'mnemonic');
     return { mnemonic: unquote(str(data.mnemonic, 300)), model };
 }
 
@@ -64,7 +65,7 @@ async function example(w, known) {
     const ok = (d) => typeof d?.example === 'string' && typeof d?.exampleTranslate === 'string'
         && d.example.trim().split(/\s+/).length >= 2 && containsWord(d.example, word.original, forms)
         && unquote(str(d.example, 300)).toLowerCase() !== word.oldExample.toLowerCase();
-    const { data, model } = await deps.ask(content, ok, 400);
+    const { data, model } = await deps.ask(content, ok, 400, 'example');
     return { example: unquote(str(data.example, 300)), exampleTranslate: unquote(str(data.exampleTranslate, 300)), model };
 }
 
@@ -87,7 +88,7 @@ async function reading(known, focus) {
         const hit = focusList.filter(f => has(d.text, f)).length;
         return n >= 30 && n <= 250 && hit >= Math.ceil(focusList.length / 2);
     };
-    const { data, model } = await deps.ask(content, ok, 1500);
+    const { data, model } = await deps.ask(content, ok, 1500, 'reading');
     const keep = (s, max) => (typeof s === 'string' ? lines(s).trim().slice(0, max) : '');
     return {
         title: unquote(str(data.title, 100)),
@@ -101,7 +102,7 @@ async function reading(known, focus) {
 const router = express.Router();
 const limiter = rateLimit({ windowMs: 60 * 1000, max: 20 });
 
-function handler(fn) {
+function handler(op, fn) {
     return async (req, res) => {
         const w = req.body?.word;
         if (!w || typeof w !== 'object' || !str(w.original, 100) || !str(w.translate, 200)) {
@@ -109,22 +110,29 @@ function handler(fn) {
         }
         if (!deps.aiAvailable()) return res.status(503).json({ error: 'ИИ недоступен' });
         try {
-            res.json(await fn(w, req.body.known));
+            const out = await fn(w, req.body.known);
+            log.info(`coach.${op}`, { rid: req.rid, word: w.original, model: out.model });
+            res.json(out);
         } catch (err) {
+            log.warn(`coach.${op}_failed`, { rid: req.rid, word: w.original, err });
             res.status(502).json({ error: err.message });
         }
     };
 }
 
-router.post('/api/word/mnemonic', limiter, handler((w) => mnemonic(w)));
-router.post('/api/word/example', limiter, handler((w, known) => example(w, known)));
+router.post('/api/word/mnemonic', limiter, handler('mnemonic', (w) => mnemonic(w)));
+router.post('/api/word/example', limiter, handler('example', (w, known) => example(w, known)));
 router.post('/api/reading', limiter, async (req, res) => {
     const known = req.body?.known;
     if (!Array.isArray(known) || known.length < 10) return res.status(400).json({ error: 'known: хотя бы 10 знакомых слов' });
     if (!deps.aiAvailable()) return res.status(503).json({ error: 'ИИ недоступен' });
     try {
-        res.json(await reading(known, req.body.focus));
+        const out = await reading(known, req.body.focus);
+        log.info('coach.reading', { rid: req.rid, known: known.length, focus: Array.isArray(req.body.focus) ? req.body.focus.length : 0,
+            hit: out.focus.length, model: out.model });
+        res.json(out);
     } catch (err) {
+        log.warn('coach.reading_failed', { rid: req.rid, err });
         res.status(502).json({ error: err.message });
     }
 });

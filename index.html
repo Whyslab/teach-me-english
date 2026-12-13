@@ -276,6 +276,7 @@
             <li><kbd>Enter</kbd> проверить · дальше</li>
             <li><kbd>1</kbd>–<kbd>4</kbd> выбрать вариант</li>
             <li><kbd>Пробел</kbd> перевернуть карточку · в «На слух» — прослушать ещё раз</li>
+            <li><kbd>Tab</kbd> прослушать ещё раз в диктанте</li>
             <li><kbd>←</kbd> не помню · <kbd>→</kbd> помню</li>
             <li><kbd>Backspace</kbd> отменить прошлый ответ</li>
             <li><kbd>Esc</kbd> выйти из урока</li>
@@ -477,6 +478,7 @@
             <button class="settings-link" data-action="open-export"><svg class="ic"><use href="#i-upload"/></svg>Экспорт и бэкап<svg class="ic chev"><use href="#i-chevron"/></svg></button>
             <button class="settings-link" data-action="open-stats"><svg class="ic"><use href="#i-chart"/></svg>Подробная статистика<svg class="ic chev"><use href="#i-chevron"/></svg></button>
             <button class="settings-link" data-action="open-help"><svg class="ic"><use href="#i-help"/></svg>Как это работает<svg class="ic chev"><use href="#i-chevron"/></svg></button>
+            <button class="settings-link" data-action="open-log"><svg class="ic"><use href="#i-alert"/></svg>Журнал и состояние<svg class="ic chev"><use href="#i-chevron"/></svg></button>
         </div>
 
         <div class="settings-group danger-zone">
@@ -575,6 +577,17 @@
 
         <h4>Сторона карточки</h4>
         <p>По умолчанию карточка показывает норвежское слово, а вспоминаешь перевод. Обратное направление — вспомнить слово с русского — тренирует письмо RU → NO. В настройках можно выбрать и другое направление или вперемешку.</p>
+    </div>
+</div>
+
+<div id="log-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Журнал и состояние">
+    <div class="modal-inner wide sheet">
+        <div class="modal-title">Журнал и состояние <button class="modal-close" data-action="close-modal" aria-label="Закрыть"><svg class="ic"><use href="#i-x"/></svg></button></div>
+        <div class="lg-tools">
+            <button type="button" class="btn btn-ghost btn-sm" data-action="refresh-log">Обновить</button>
+            <span class="lg-copy"><button type="button" class="btn btn-ghost btn-sm" data-action="copy-log">Скопировать журнал</button><span id="log-copy-tip" class="lg-tip" role="status"></span></span>
+        </div>
+        <div id="log-body"></div>
     </div>
 </div>
 

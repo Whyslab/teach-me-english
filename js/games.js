@@ -10,6 +10,7 @@ import {
     GAMES, GAME_SECONDS, PAIRS_PER_ROUND, PAIRS_ROUNDS, MIN_POOL,
     gamePool, pairsRounds, pairsRound, quizQuestion, truthQuestion, isRecord, formatGameValue, schedulesGameAnswer,
 } from './game-logic.js';
+import { clientLog } from './log.js';
 
 const g = {
     active: false, over: false, game: null, pool: [], score: 0, mistakes: 0,
@@ -252,6 +253,7 @@ function finish() {
         saveSettings();
     }
     const best = state.settings.records?.[g.game];
+    clientLog.info('game.done', `${g.game}: ${formatGameValue(g.game, value)}, ошибок ${g.mistakes}${beaten ? ', рекорд' : ''}`);
     $('game-timer').textContent = '';
     $('game-stage').innerHTML = `
         <div class="game-over">

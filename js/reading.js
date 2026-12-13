@@ -10,6 +10,7 @@ import { escapeHtml } from './util.js';
 import { focusWords, ownWord, readingHtml } from './reading-core.js';
 import { $, openModal, showToast, speak } from './ui.js';
 import { knownWords, post } from './coach.js';
+import { clientLog } from './log.js';
 
 const MIN_KNOWN = 10;
 let text = null;          // { title, text, translation, focus }
@@ -31,6 +32,25 @@ function render() {
     $('rd-translate-btn').textContent = 'Перевод текста';
 }
 
+// Окно закрыли, пока ИИ пишет текст, — запрос отменяется: иначе он занимал
+// бы общий лимит ИИ (20 в минуту) и шлюз ещё до минуты. Окна закрываются в
+// разных местах (крестик, фон, Esc) — следим за самим классом open.
+let controller = null;
+let watching = false;
+function watchClose() {
+    if (watching) return;
+    watching = true;
+    const modal = $('reading-modal');
+    new MutationObserver(() => {
+        if (!modal.classList.contains('open') && controller) {
+            controller.abort();
+            controller = null;
+            request++;        // ответ, если успеет, не нарисуется
+            text = null;      // при следующем открытии — новый запрос
+        }
+    }).observe(modal, { attributes: true, attributeFilter: ['class'] });
+}
+
 // fresh — «Другой текст»; просто открыть окно — прошлый текст, если он есть
 // (лишний раз не звать ИИ: лимит запросов общий).
 export async function openReading({ fresh = false } = {}) {
@@ -49,13 +69,19 @@ export async function openReading({ fresh = false } = {}) {
     const my = ++request;
     $('rd-title').textContent = 'Чтение';
     setBody('<div class="rd-note">Пишу текст из твоих слов… до минуты</div>');
+    watchClose();
+    controller?.abort();
+    controller = new AbortController();
     try {
-        const data = await post('/api/reading', { known, focus: focusWords(state.words) }, 70000);
+        const data = await post('/api/reading', { known, focus: focusWords(state.words) }, 70000, controller.signal);
         if (my !== request) return;
+        controller = null;   // текст готов: закрытие окна его не сбрасывает
         text = data;
         render();
     } catch (err) {
         if (my !== request) return;
+        if (err?.name === 'AbortError' && controller?.signal.aborted) return;
+        controller = null;
         setBody(`<div class="rd-note rd-bad">Не получилось: ${escapeHtml(err.message)}. Нужна сеть и ИИ-шлюз.</div>`);
     }
 }
@@ -101,6 +127,7 @@ async function showWord(el) {
         panel(`<b lang="nb">${escapeHtml(displayWord(d))}</b> — ${escapeHtml(d.translate)}
             ${exists ? '<span class="rd-tag">в словаре</span>' : '<button class="btn btn-primary btn-sm" data-action="reading-add">Добавить в словарь</button>'}`);
     } catch (err) {
+        clientLog.warn('reading.lookup_failed', err, { ctx: { word: token } });
         if (my !== lookup) return;
         panel(`<b lang="nb">${escapeHtml(token)}</b> — <span class="muted">не получилось: ${escapeHtml(err.message)}</span>`);
     }

@@ -6,19 +6,34 @@
 import { state, saveWords } from './store.js';
 import { isNew } from './srs.js';
 import { displayWord } from './norsk.js';
+import { clientLog } from './log.js';
 
-export async function post(url, body, timeoutMs = 60000) {
-    const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (res.status === 503) throw new Error('ИИ сейчас недоступен');
+// signal — отмена извне (закрыли окно); срок timeoutMs действует всё равно.
+export async function post(url, body, timeoutMs = 60000, signal = null) {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    let res;
+    try {
+        res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            // AbortSignal.any — Safari 17.4+; в старых браузерах — только отмена извне.
+            signal: signal ? (AbortSignal.any ? AbortSignal.any([timeout, signal]) : signal) : timeout,
+        });
+    } catch (err) {
+        if (!signal?.aborted) clientLog.warn('ai.request_offline', err, { ctx: { url } });
+        throw err;
+    }
+    if (res.status === 503) {
+        clientLog.info('ai.unavailable', 'ИИ недоступен', { rid: res.headers.get('X-Request-Id'), ctx: { url } });
+        throw new Error('ИИ сейчас недоступен');
+    }
     if (!res.ok) {
         // 502 — модели не справились (ответ не прошёл проверку) или шлюз упал: текст от сервера.
         const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || `сервер ответил ${res.status}`);
+        const err = new Error(body.error || `сервер ответил ${res.status}`);
+        clientLog.warn('ai.request_failed', err, { rid: res.headers.get('X-Request-Id'), ctx: { url, status: res.status } });
+        throw err;
     }
     return res.json();
 }
@@ -50,10 +65,17 @@ export async function requestExample(w) {
     return { example: r.example, exampleTranslate: r.exampleTranslate || '' };
 }
 
-// Автозапрос запоминалки для пиявки — один раз за загрузку страницы на слово.
-const asked = new Set();
-export function autoMnemonic(w, onReady) {
-    if (w.mnemonic || asked.has(w.id)) return;
-    asked.add(w.id);
-    requestMnemonic(w).then(onReady, () => {});
+// Автозапрос запоминалки для пиявки — один на слово; если ИИ не ответил,
+// новая попытка не раньше чем через RETRY_MS (раньше — только после
+// перезагрузки страницы, а телефон держит её открытой днями).
+export const MNEMONIC_RETRY_MS = 10 * 60 * 1000;
+const asked = new Map();   // id → { at, failed }
+export function autoMnemonic(w, onReady, now = Date.now()) {
+    if (w.mnemonic) return false;
+    const prev = asked.get(w.id);
+    if (prev && (!prev.failed || now - prev.at < MNEMONIC_RETRY_MS)) return false;
+    const mark = { at: now, failed: false };
+    asked.set(w.id, mark);
+    requestMnemonic(w).then(onReady, () => { mark.failed = true; mark.at = Date.now(); });
+    return true;
 }

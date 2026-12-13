@@ -2,6 +2,7 @@
 import { toDayKey, DAY_MS } from './util.js';
 import { normalizeWord } from './srs.js';
 import { computeChanges, applyConfirmed, snapshotFor, fingerprint, isEmpty, BEACON_LIMIT } from './sync.js';
+import { clientLog, httpFailure, isNetworkError } from './log.js';
 
 export const DEFAULT_SETTINGS = {
     newPerDay: 15,     // лимит новых слов в день
@@ -50,8 +51,16 @@ function write(key, value) {
     try {
         localStorage.setItem(key, JSON.stringify(value));
     } catch (e) {
+        clientLog.error('storage.write_failed', e, { ctx: { key } });
         onWriteError(e);
     }
+}
+
+// Сбой обмена с сервером → журнал: офлайн — предупреждение, ответ сервера
+// с ошибкой — ошибка (данные не уходят, и сами не уйдут).
+function logSyncFailure(event, e, ctx = {}) {
+    if (isNetworkError(e)) clientLog.warn(`${event}_offline`, e, { ctx });
+    else clientLog.error(event, e, { rid: e?.rid, ctx: { ...ctx, ...(e?.body?.field ? { field: e.body.field, id: e.body.id } : {}) } });
 }
 
 export function loadLocal() {
@@ -148,7 +157,7 @@ async function pushChanges(changes) {
         method: 'POST',
         body: JSON.stringify({ upserts: changes.upserts, deletes: changes.deletes }),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw await httpFailure(res);
     applyConfirmed(synced, sent);
     persistPending(pendingChanges());
 }
@@ -210,7 +219,7 @@ export async function loadFromServer() {
 
         // 2. Теперь серверная копия — самая свежая.
         const res = await api('/api/words');
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) throw await httpFailure(res);
         const data = await res.json();
         if (!Array.isArray(data)) throw new Error('bad response');
 
@@ -231,7 +240,7 @@ export async function loadFromServer() {
         try {
             await pushState();
         } catch (e) {
-            console.warn('Состояние не синхронизировано:', e);
+            logSyncFailure('state.push_failed', e);
         }
         state.lastSyncError = null;
         return true;
@@ -239,6 +248,7 @@ export async function loadFromServer() {
         // Сервер недоступен: работаем с локальной копией. Неотправленное
         // остаётся в pendingSync и уйдёт, когда сервер появится.
         state.lastSyncError = e;
+        logSyncFailure('sync.load_failed', e, { words: state.words.length, pending: (pending.ids || []).length });
         if (!synced.size) {
             // Свежий список: в нём и правки, сделанные, пока ждали сервер.
             const now = read('pendingSync', pending);
@@ -265,7 +275,7 @@ export async function refreshFromServer(isBusy = () => false) {
         if (syncing || !isEmpty(pendingChanges())) return false;
         const gen = wordsGen;
         const res = await api('/api/words');
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) throw await httpFailure(res);
         const data = await res.json();
         if (!Array.isArray(data) || data.length === 0) return false;
         if (gen !== wordsGen || isBusy() || syncing || !isEmpty(pendingChanges())) return false;
@@ -276,12 +286,13 @@ export async function refreshFromServer(isBusy = () => false) {
         try {
             await pushState();
         } catch (e) {
-            console.warn('Состояние не синхронизировано:', e);
+            logSyncFailure('state.push_failed', e);
         }
         state.lastSyncError = null;
         return true;
     } catch (e) {
         state.lastSyncError = e;
+        logSyncFailure('sync.refresh_failed', e);
         return false;
     }
 }
@@ -334,6 +345,7 @@ export async function syncNow() {
         })
         .catch((e) => {
             state.lastSyncError = e;
+            logSyncFailure('sync.push_failed', e, { upserts: changes.upserts.length, deletes: changes.deletes.length });
             onSyncResult(e);
             syncTimer = setTimeout(syncNow, 30000);  // повторим позже
         })
@@ -435,7 +447,7 @@ let statePushTimer = null;
 function scheduleStatePush() {
     if (!state.loaded) return;
     clearTimeout(statePushTimer);
-    statePushTimer = setTimeout(() => pushState().catch(() => {}), 2000);
+    statePushTimer = setTimeout(() => pushState().catch((e) => logSyncFailure('state.push_failed', e)), 2000);
 }
 
 // Сброс или восстановление активности: новая эпоха. Сервер заменит свою
@@ -454,7 +466,7 @@ export async function pushState(extra = {}) {
     clearTimeout(statePushTimer);
     statePushTimer = null;
     const res = await api('/api/state', { method: 'POST', body: JSON.stringify(statePayload(extra)) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw await httpFailure(res);
     adoptState(await res.json());
 }
 

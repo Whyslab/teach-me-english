@@ -34,11 +34,13 @@ const pick = (arr, random) => arr[Math.floor(random() * arr.length)];
 //   новое и серия 0–1 — узнать (выбор из 4);
 //   серия 2           — вспомнить перевод (карточка или письмо NO → RU);
 //   серия 3 и больше  — вспомнить и написать по-норвежски (письмо RU → NO, диктант).
-export function primaryMode(word, { quizOk = true, random = Math.random } = {}) {
+// Без звука (audio: false) диктанта нет: слово не прозвучит, и написать
+// его нельзя — выходила бы ошибка, которая двигает расписание.
+export function primaryMode(word, { quizOk = true, random = Math.random, audio = true } = {}) {
     const s = isNew(word) ? 0 : streak(word);
     if (s <= 1) return quizOk ? 'quiz' : 'cards';
     if (s === 2) return pick(['cards', 'write-no-ru'], random);
-    return pick(['write-ru-no', 'dictation'], random);
+    return audio ? pick(['write-ru-no', 'dictation'], random) : 'write-ru-no';
 }
 
 // Задание «Собери предложение» для слова или null, если пример не подходит.
@@ -81,8 +83,9 @@ export function followUp(item, { random = Math.random, audio = true } = {}) {
     if (item.mode === 'cards' || item.mode === 'write-no-ru') options.push(() => ({ mode: 'write-ru-no', word: w }));
     if (w.pos === 'noun' && GENDERS[w.gender]) options.push(() => ({ mode: 'gender', word: w }));
     options.push(() => clozeItem(w), () => orderItem(w), () => formsItem(w, random));
-    // Диктант фразы — только со звуком.
-    if (audio) options.push(() => phraseItem(w));
+    // Диктант фразы — только со звуком и для хорошо знакомого слова (серия 3+):
+    // целая фраза на слух для слова из первых уроков выходила слишком тяжёлой.
+    if (audio && !isNew(w) && streak(w) >= 3) options.push(() => phraseItem(w));
     for (const make of shuffle(options)) {
         const it = make();
         if (it) return it;
@@ -94,6 +97,12 @@ export function followUp(item, { random = Math.random, audio = true } = {}) {
 // primary остаётся: второй ответ за день расписание почти не двигает
 // (см. sm2), но «вспомнил после ошибки» доучивает новое слово.
 export function retryItem(item, { quizOk = true } = {}) {
+    // Диктант фразы после ошибки — не та же фраза на слух ещё раз, а она же
+    // по словам («Собери предложение»): легче, но о той же фразе.
+    if (!item.primary && item.mode === 'phrase') {
+        const order = orderItem(item.word);
+        if (order) return { ...order, retry: true };
+    }
     if (!item.primary) return { ...item, retry: true };
     const mode = item.mode !== 'quiz' && quizOk ? 'quiz' : item.mode;
     return { mode, word: item.word, primary: true, retry: true };
@@ -102,7 +111,7 @@ export function retryItem(item, { quizOk = true } = {}) {
 // Собирает урок из слов сессии (повторения, потом новые — как selectSession).
 // Новое слово: знакомство, через одно задание — выбор из 4.
 // Возвращает { items, words } — words: сколько слов вошло.
-export function buildLesson(sessionWords, allWords, { random = Math.random, budget = LESSON_BUDGET } = {}) {
+export function buildLesson(sessionWords, allWords, { random = Math.random, budget = LESSON_BUDGET, audio = true } = {}) {
     const quizOk = canQuiz(allWords);
     const items = [];
     const pending = [];   // основные задания новых слов — после следующего элемента
@@ -117,7 +126,7 @@ export function buildLesson(sessionWords, allWords, { random = Math.random, budg
             items.push({ mode: 'intro', word: w });
             pending.push({ mode: quizOk ? 'quiz' : 'cards', word: w, primary: true });
         } else {
-            items.push({ mode: primaryMode(w, { quizOk, random }), word: w, primary: true });
+            items.push({ mode: primaryMode(w, { quizOk, random, audio }), word: w, primary: true });
         }
     }
     items.push(...pending);

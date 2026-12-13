@@ -385,7 +385,10 @@ function saveEdit() {
         showToast('Слово и перевод не могут быть пустыми', 'warning');
         return;
     }
-    Object.assign(w, normalizeWord({ ...w, ...data }));
+    // Запоминалка придумана для старого слова — после замены слова она врёт.
+    const renamed = w.mnemonic && data.original.trim().toLowerCase() !== String(w.original).trim().toLowerCase();
+    Object.assign(w, normalizeWord({ ...w, ...data, ...(renamed ? { mnemonic: '' } : {}) }));
+    if (renamed) showToast('Слово изменилось — старая запоминалка удалена. Новую можно попросить в окне слова (💡).', 'info', 4500);
     saveWords();
     closeModal('edit-modal');
     renderList();

@@ -8,6 +8,7 @@ import { escapeHtml, escapeAttr, plural } from './util.js';
 import { $, showToast, openModal, closeModal, topModal } from './ui.js';
 import { renderList } from './list.js';
 import { isTraining } from './training.js';
+import { clientLog, isNetworkError } from './log.js';
 
 const TAG = 'lingu';
 const TYPES = ['image/png', 'image/jpeg', 'image/webp'];
@@ -55,6 +56,7 @@ export async function importScreenshot(file) {
         via = data.via || '';
         render();
     } catch (e) {
+        (isNetworkError(e) ? clientLog.warn : clientLog.error)('import.failed', e, { ctx: { type: file.type, kb: Math.round(file.size / 1024) } });
         $('shot-status').textContent = e.name === 'TimeoutError'
             ? 'Сервер не ответил за 2 минуты. Попробуй ещё раз.'
             : `Не получилось: ${e.message}. Сервер запущен?`;

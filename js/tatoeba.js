@@ -2,6 +2,7 @@
 import { escapeHtml, escapeAttr } from './util.js';
 import { stripParticle } from './norsk.js';
 import { $, showToast, openModal, closeModal } from './ui.js';
+import { clientLog } from './log.js';
 
 let target = 'add';     // в какую форму подставлять пример: add | edit
 let results = [];
@@ -34,7 +35,8 @@ export async function openTatoeba(word, formPrefix = 'add') {
                 </button>`).join('')
             : `<div class="fst-note center">Примеров не нашлось. Tatoeba ищет точное написание — попробуй другую форму слова.
                <br><a href="https://tatoeba.org/nob/sentences/search?from=nob&to=rus&query=${escapeAttr(encodeURIComponent(query))}" target="_blank" rel="noopener noreferrer">Открыть поиск на tatoeba.org ↗</a></div>`;
-    } catch {
+    } catch (err) {
+        clientLog.warn('tatoeba.failed', err, { ctx: { word: query } });
         box.innerHTML = '<div class="fst-note center">Tatoeba сейчас недоступна. Проверь интернет или попробуй позже.</div>';
     }
 }

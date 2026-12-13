@@ -20,12 +20,12 @@ const readline = require('readline');
 const { spawn } = require('child_process');
 const express = require('express');
 const rateLimit = require('express-rate-limit');
+const { log, mark } = require('./log');
 
 const MAX_TEXT = 200;
 const SYNTH_TIMEOUT_MS = 20000;
 const WORKER_START_TIMEOUT_MS = 60000;   // первая загрузка модели на медленном диске
 const WORKER_MAX_FAILURES = 3;
-const quiet = process.env.NODE_ENV === 'test';
 
 function config() {
     const root = __dirname;
@@ -127,6 +127,7 @@ function startWorker(c) {
     if (worker.proc) stopWorker('worker config changed');
 
     worker.key = key;
+    const startedAt = Date.now();
     const proc = spawn(c.worker.cmd, c.worker.args, { stdio: ['pipe', 'pipe', 'pipe'] });
     // Процесс умер до чтения — запись даёт EPIPE; без обработчика это роняет весь сервер.
     proc.stdin.on('error', () => {});
@@ -143,7 +144,7 @@ function startWorker(c) {
             if (msg.ready) {
                 clearTimeout(timer);
                 worker.failures = 0;
-                if (!quiet) console.log('TTS: голос загружен, синтез в постоянном процессе.');
+                log.info('tts.worker_ready', { ms: Date.now() - startedAt, pid: proc.pid });
                 resolve();
                 return;
             }
@@ -160,9 +161,10 @@ function startWorker(c) {
             reject(new Error(why));
             if (worker.proc === proc) {
                 worker.failures++;
+                log.warn('tts.worker_exit', { code, failures: worker.failures, err: why });
                 if (worker.failures >= WORKER_MAX_FAILURES) {
                     worker.disabled = true;
-                    console.error(`TTS: постоянный процесс падает (${why}) — дальше разовый вызов piper.`);
+                    log.error('tts.worker_disabled', { err: why, fallback: 'piper cli' });
                 }
                 stopWorker(why);
             }
@@ -180,6 +182,7 @@ async function synthesizeWithWorker(c, text, lengthScale, out) {
     return new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
             worker.pending.delete(id);
+            log.warn('tts.worker_timeout', { ms: SYNTH_TIMEOUT_MS, chars: text.length });
             reject(new Error('worker timeout'));
             stopWorker('worker timeout');   // завис — перезапустим при следующем запросе
         }, SYNTH_TIMEOUT_MS);
@@ -220,12 +223,16 @@ function synthesize(c, text, rate, target) {
         fs.mkdirSync(c.cacheDir, { recursive: true });
         const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
         const lengthScale = lengthScaleFor(rate);
+        const t0 = Date.now();
+        let mode = 'cli';
         try {
             if (c.worker && !worker.disabled) {
                 try {
+                    mode = 'worker';
                     await synthesizeWithWorker(c, text, lengthScale, tmp);
                 } catch (err) {
-                    if (!quiet) console.warn('TTS: постоянный процесс не справился, пробую разовый вызов:', err.message);
+                    log.warn('tts.worker_failed', { err, fallback: 'piper cli' });
+                    mode = 'cli-fallback';
                     fs.rmSync(tmp, { force: true });
                     await synthesizeWithCli(c, text, lengthScale, tmp);
                 }
@@ -236,14 +243,82 @@ function synthesize(c, text, rate, target) {
             try { size = fs.statSync(tmp).size; } catch { /* нет файла */ }
             if (size <= 44) throw new Error('piper produced no audio');
             fs.renameSync(tmp, target);
+            mark('tts', true, { ms: Date.now() - t0 });
+            log.debug('tts.synth', { mode, ms: Date.now() - t0, chars: text.length, kb: Math.round(size / 1024) });
+            schedulePrune(c.cacheDir);
             return target;
         } catch (err) {
             fs.rmSync(tmp, { force: true });
+            mark('tts', false, { err });
             throw err;
         }
     })().finally(() => inFlight.delete(target));
     inFlight.set(target, job);
     return job;
+}
+
+// ---------------------------------------------------------------------------
+// Предел кеша
+//
+// Каждое слово, пример и предложение на каждой скорости — отдельный файл, и
+// без предела каталог рос бесконечно (13.12.2026: 32 МБ, 697 файлов). Больше
+// TTS_CACHE_MAX_MB — удаляются файлы, к которым дольше всего не обращались
+// (время файла обновляется при каждой отдаче), пока не останется 80 %
+// предела: так чистка не запускается на каждом новом слове.
+// Недописанные .tmp старше часа — остатки упавшего синтеза — тоже удаляются.
+// ---------------------------------------------------------------------------
+const PRUNE_EVERY_MS = 10 * 60 * 1000;
+let lastPrune = 0;
+
+function cacheLimitBytes() {
+    const mb = Number(process.env.TTS_CACHE_MAX_MB);
+    return (Number.isFinite(mb) && mb > 0 ? mb : 200) * 1024 * 1024;
+}
+
+function pruneCache(dir, limit = cacheLimitBytes(), now = Date.now()) {
+    let names;
+    try { names = fs.readdirSync(dir); } catch { return { removed: 0, bytes: 0, kept: 0 }; }
+    const files = [];
+    let total = 0;
+    let removed = 0;
+    for (const name of names) {
+        const full = path.join(dir, name);
+        let st;
+        try { st = fs.statSync(full); } catch { continue; }   // удалили, пока читали
+        if (!st.isFile()) continue;
+        if (name.endsWith('.tmp')) {
+            if (now - st.mtimeMs > 60 * 60 * 1000) { try { fs.rmSync(full, { force: true }); removed++; } catch { /* занят */ } }
+            continue;
+        }
+        if (!name.endsWith('.wav')) continue;
+        files.push({ full, size: st.size, t: st.mtimeMs });
+        total += st.size;
+    }
+    if (total > limit) {
+        const target = limit * 0.8;
+        files.sort((a, b) => a.t - b.t);
+        for (const f of files) {
+            if (total <= target) break;
+            try { fs.rmSync(f.full, { force: true }); total -= f.size; removed++; } catch { /* занят */ }
+        }
+    }
+    const kept = files.length - removed;
+    if (removed) log.info('tts.cache_pruned', { removed, mb: Math.round(total / 104857.6) / 10, limitMb: Math.round(limit / 1048576) });
+    return { removed, bytes: total, kept };
+}
+
+function schedulePrune(dir) {
+    if (Date.now() - lastPrune < PRUNE_EVERY_MS) return;
+    lastPrune = Date.now();
+    setImmediate(() => {
+        try { pruneCache(dir); } catch (err) { log.warn('tts.cache_prune_failed', { err }); }
+    });
+}
+
+// Отдан файл из кеша — он «свежий»: чистка удаляет давно не звучавшие.
+function touch(file) {
+    const now = new Date();
+    fs.utimes(file, now, now, () => {});
 }
 
 const router = express.Router();
@@ -270,10 +345,11 @@ router.get('/api/tts', ttsLimiter, async (req, res) => {
     const target = cachePath(c, text, rate);
     try {
         if (!fs.existsSync(target)) await synthesize(c, text, rate, target);
+        else touch(target);
         res.set('Cache-Control', 'public, max-age=31536000, immutable');
         res.type('audio/wav').sendFile(target);
     } catch (err) {
-        console.error('TTS:', err.message);
+        log.error('tts.failed', { rid: req.rid, chars: text.length, text: text.slice(0, 40), err });
         if (!res.headersSent) res.status(500).json({ error: 'synthesis failed' });
     }
 });
@@ -288,4 +364,7 @@ function resetWorker() {
     worker.disabled = false;
 }
 
-module.exports = { router, status, normalizeText, parseRate, lengthScaleFor, resetWorker };
+// Каталог кеша — для /api/health.
+function cacheDir() { return config().cacheDir; }
+
+module.exports = { router, status, normalizeText, parseRate, lengthScaleFor, resetWorker, pruneCache, cacheDir };

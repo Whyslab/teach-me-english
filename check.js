@@ -7,6 +7,7 @@ const express = require('express');
 const rateLimit = require('express-rate-limit');
 const ordbok = require('./ordbok');
 const ai = require('./ai');
+const { log } = require('./log');
 
 // Проверено 22.11.2026 на «uttale — заявление»: deepseek-v4-flash нашёл ошибку
 // перевода и не тронул род; mistral-large-3 и gpt-oss-120b — запасные.
@@ -31,7 +32,7 @@ const FORM_RU = { defSg: 'опр. ед.', indefPl: 'неопр. мн.', defPl: '
 const deps = {
     lookup: ordbok.lookup,
     aiAvailable: ai.available,
-    ask: (content) => ai.ask(MODELS, content, (d) => d && typeof d === 'object' && typeof d.ok === 'boolean', { maxTokens: 700 }),
+    ask: (content) => ai.ask(MODELS, content, (d) => d && typeof d === 'object' && typeof d.ok === 'boolean', { maxTokens: 700, op: 'check' }),
 };
 
 const within = (p, ms) => Promise.race([Promise.resolve(p).catch(() => null), new Promise(r => setTimeout(r, ms, null).unref?.())]);
@@ -109,8 +110,12 @@ router.post('/api/word/check', limiter, async (req, res) => {
         return res.status(400).json({ error: 'word: карточка с полем original' });
     }
     try {
-        res.json(await checkWord(w));
+        const out = await checkWord(w);
+        log.info('check.word', { rid: req.rid, word: w.original, ok: out.ok, issues: out.issues.length,
+            ai: out.checkedBy.ai || 'нет', dictionary: out.checkedBy.dictionary });
+        res.json(out);
     } catch (err) {
+        log.warn('check.failed', { rid: req.rid, word: w.original, err });
         res.status(502).json({ error: err.message });
     }
 });

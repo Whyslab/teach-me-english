@@ -20,6 +20,7 @@ import {
     orderQueue, renderOrder, pickToken, unpickToken, orderComplete, orderCorrect,
     phraseQueue, renderPhrase, revealPhrase,
 } from './mode-sentence.js';
+import { clientLog } from './log.js';
 
 // Режимы, где звучит и показывается пример, а не само слово.
 const SENTENCE_MODES = ['cloze', 'listen', 'order', 'phrase'];
@@ -47,7 +48,7 @@ const EMPTY_MESSAGE = {
 // Основная тренировка (source due/marathon) — по расписанию и с лимитом новых
 // слов. Всё остальное — практика: доступна всегда, SM-2 не трогает.
 function buildQueue(mode, source) {
-    if (source === 'lesson') return buildLesson(sessionWords(), state.words).items;
+    if (source === 'lesson') return buildLesson(sessionWords(), state.words, { audio: !state.settings.muted }).items;
     if (mode === 'gender') return genderQueue();
     if (mode === 'forms') return formsQueue();
     if (mode === 'cloze') return clozeQueue();
@@ -105,7 +106,13 @@ export function stopTraining() {
     $('training-section').hidden = true;
     $('main-content').hidden = false;
     saveWords();
-    if (t.correct + t.wrong > 0) showResults();
+    if (t.correct + t.wrong > 0) {
+        // В журнал: когда и как занимался — по нему видно, дошли ли ответы.
+        clientLog.info(t.lesson ? 'lesson.done' : 'training.done',
+            `${t.mode}: верно ${t.correct}, ошибок ${t.wrong}, ${Math.round((Date.now() - t.startedAt) / 1000)} с${t.queue.length ? `, осталось ${t.queue.length}` : ''}`,
+            { ctx: { practice: Boolean(t.practice) } });
+        showResults();
+    }
     onFinish();
 }
 

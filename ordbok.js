@@ -5,6 +5,7 @@
 // API открытое, без ключа: /api/articles?w=… находит статьи, а
 // /bm/article/<id>.json отдаёт парадигмы склонения. Разбор вынесен в чистые
 // функции — они тестируются на сохранённых ответах без сети.
+const { log, mark } = require('./log');
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 
@@ -168,11 +169,30 @@ async function getJson(path) {
     return res.json();
 }
 
+// Обёртка для журнала: время, удача или отказ словаря.
+async function timedLookup(raw, fetchJson) {
+    const t0 = Date.now();
+    try {
+        const result = await lookupRaw(raw, fetchJson);
+        mark('ordbok', true, { ms: Date.now() - t0 });
+        log.debug('ordbok.lookup', { word: raw, found: Boolean(result), ms: Date.now() - t0 });
+        return result;
+    } catch (err) {
+        mark('ordbok', false, { err });
+        log.warn('ordbok.failed', { word: raw, ms: Date.now() - t0, err });
+        throw err;
+    }
+}
+
 // Кеш в памяти: одно и то же слово при импорте и добавлении ищется не раз.
 const cache = new Map();
 const CACHE_MAX = 1000;
 
 async function lookup(raw, fetchJson = getJson) {
+    return timedLookup(raw, fetchJson);
+}
+
+async function lookupRaw(raw, fetchJson) {
     const query = parseQuery(raw);
     if (!query.lemma || query.lemma.length > 60) return null;
     const key = `${query.pos}|${query.gender}|${query.lemma.toLowerCase()}`;

@@ -1,5 +1,5 @@
 # dependencies
-node_modules/
+node_modules
 
 # local database and its write-ahead log
 vocab.db
@@ -20,6 +20,9 @@ tools/
 .venv-tts/
 voices/
 tts-cache/
+
+# server event log (log.js): warnings and errors, rotated
+logs/
 
 # scratch
 черновик

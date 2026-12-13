@@ -859,7 +859,8 @@ test('normalizeWord keeps a mnemonic as text, at most 300 characters', async () 
 
 test('a phrase follow-up needs sound', async () => {
     const { followUp } = await load('lesson.js');
-    const w = { id: 1, original: 'et hus', translate: 'дом', example: 'Huset er stort.', history: [{ q: 2 }, { q: 2 }], sm2Reps: 2 };
+    // Серия 3: с 13.12.2026 диктант фразы дают только хорошо знакомому слову.
+    const w = { id: 1, original: 'et hus', translate: 'дом', example: 'Huset er stort.', history: [{ q: 2 }, { q: 2 }, { q: 2 }], sm2Reps: 3 };
     const modes = new Set();
     for (let i = 0; i < 200; i++) modes.add(followUp({ mode: 'write-no-ru', word: w, primary: true }, { audio: false })?.mode);
     assert.ok(!modes.has('phrase'), [...modes].join());

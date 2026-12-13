@@ -19,6 +19,7 @@
 // Колонки tesseract читает вперемешку, поэтому заголовки разделов не
 // используются: часть речи видна по самому слову (en/ei/et, å) и по словарю.
 const { spawn } = require('child_process');
+const { log, mark } = require('./log');
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const ordbok = require('./ordbok');
@@ -199,11 +200,18 @@ async function googleTranslate(q) {
     try {
         const res = await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=no&tl=ru&dt=t&q=${encodeURIComponent(q)}`,
             { signal: AbortSignal.timeout(8000) });
-        if (!res.ok) return '';
+        if (!res.ok) {
+            log.warn('translator.google_http', { st: res.status });
+            mark('translator', false, { err: `Google HTTP ${res.status}` });
+            return '';
+        }
         const data = await res.json();
         const text = (Array.isArray(data?.[0]) ? data[0] : []).map(part => (Array.isArray(part) ? part[0] : '')).join('').trim();
+        mark('translator', true);
         return text && text.toLowerCase() !== q.toLowerCase() ? text.replace(/^чтобы\s+/i, '') : '';
-    } catch {
+    } catch (err) {
+        log.warn('translator.google_failed', { err });
+        mark('translator', false, { err: `Google: ${err.message}` });
         return '';
     }
 }
@@ -219,9 +227,13 @@ async function translate(text) {
     try {
         const res = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(q)}&langpair=nb-NO|ru-RU`,
             { signal: AbortSignal.timeout(10000) });
-        if (!res.ok) return '';
+        if (!res.ok) {
+            log.warn('translator.mymemory_http', { st: res.status });
+            return '';
+        }
         return pickTranslation(await res.json(), q);
-    } catch {
+    } catch (err) {
+        log.warn('translator.mymemory_failed', { err });
         return '';
     }
 }
@@ -243,7 +255,7 @@ async function mapLimit(items, n, fn) {
 // Карточка → слово для приложения. deps подменяются в тестах.
 async function enrich(card, { lookup = ordbok.lookup, tr = translate } = {}) {
     let dict = null;
-    try { dict = await lookup(card.original); } catch { /* словарь недоступен — без грамматики */ }
+    try { dict = await lookup(card.original); } catch { /* словарь недоступен — без грамматики (отказ уже в журнале) */ }
     const m = card.original.match(/^(en|ei|et)\s+(.+)$/i);
     const fallbackPos = /^å\s/i.test(card.original) ? 'verb' : m ? 'noun' : '';
     const [translateText, exampleTranslate] = await Promise.all([
@@ -291,7 +303,10 @@ async function fillWithAi(cards) {
             if (c.example && !c.exampleTranslate && it.example === c.example) c.exampleTranslate = it.exampleTranslate;
             if (!c.example && it.example) { c.example = it.example; c.exampleTranslate = it.exampleTranslate; }
         });
-    } catch { /* без ИИ — переводчик в enrich */ }
+    } catch (err) {
+        // без ИИ — переводчик в enrich
+        log.warn('import.ai_fill_failed', { cards: need.length, err });
+    }
 }
 
 // Скриншот → карточки { original, definition, example, translate?, exampleTranslate? }.
@@ -307,14 +322,26 @@ async function readCards(image, mime) {
                         translate: it.translate, exampleTranslate: it.exampleTranslate })),
                 };
             }
-        } catch { /* шлюз недоступен — tesseract */ }
+            log.warn('import.ai_empty', { why: 'модель не нашла слов — пробую tesseract' });
+        } catch (err) {
+            log.warn('import.ai_failed', { err, fallback: 'tesseract' });
+        }
     }
     // Распознавание идёт строго по одному: tesseract тяжёлый, а запросов с
     // одного телефона может прийти несколько подряд.
+    const t0 = Date.now();
     const job = ocrQueue.then(() => ocr(image));
     ocrQueue = job.catch(() => {});
-    const text = await job;
-    return { via: 'ocr', text, cards: parseCards(text) };
+    let text;
+    try {
+        text = await job;
+    } catch (err) {
+        log.error('import.ocr_failed', { ms: Date.now() - t0, err });
+        throw err;
+    }
+    const cards = parseCards(text);
+    log.info('import.ocr', { ms: Date.now() - t0, chars: text.length, cards: cards.length });
+    return { via: 'ocr', text, cards };
 }
 let ocrQueue = Promise.resolve();
 
@@ -327,6 +354,7 @@ router.post('/api/import/screenshot', limiter,
         if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
             return res.status(415).json({ error: 'Нужна картинка PNG, JPEG или WebP' });
         }
+        const t0 = Date.now();
         let read;
         try {
             read = await readCards(req.body, req.get('Content-Type'));
@@ -334,7 +362,10 @@ router.post('/api/import/screenshot', limiter,
             return res.status(500).json({ error: `Не удалось распознать текст: ${err.message}` });
         }
         const { cards, text, via } = read;
-        if (!cards.length) return res.json({ items: [], text, via });
+        if (!cards.length) {
+            log.warn('import.no_words', { rid: req.rid, via, kb: Math.round(req.body.length / 1024), ms: Date.now() - t0 });
+            return res.json({ items: [], text, via });
+        }
         // Слова, которые уже есть, не тратят запросы к словарю и переводчику.
         let known = new Set();
         try { known = await deps.knownWords(); } catch { /* без проверки — просто медленнее */ }
@@ -344,6 +375,8 @@ router.post('/api/import/screenshot', limiter,
             ? { original: c.original.replace(ARTICLE, ''), translate: '', example: c.example, exampleTranslate: '',
                 definition: c.definition, pos: '', gender: '', forms: {}, known: true }
             : enrich(c, deps)));
+        log.info('import.screenshot', { rid: req.rid, via, kb: Math.round(req.body.length / 1024), cards: items.length,
+            known: items.filter(i => i.known).length, ms: Date.now() - t0 });
         res.json({ items, via });
     });
 

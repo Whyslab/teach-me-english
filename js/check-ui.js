@@ -9,6 +9,7 @@ import { escapeHtml } from './util.js';
 import { $, openModal, closeModal, showToast } from './ui.js';
 import { readWordForm, fillWordForm } from './wordform.js';
 import { t, word } from './session.js';
+import { clientLog } from './log.js';
 
 let onApplied = () => {};
 export function onCheckApplied(fn) { onApplied = fn; }
@@ -44,6 +45,7 @@ export async function checkWord(id, { toForm = false } = {}) {
         if (!res.ok) throw new Error(`сервер ответил ${res.status}`);
         r = await res.json();
     } catch (err) {
+        clientLog.warn('check.failed', err, { ctx: { word: w.original } });
         if (my !== request) return;
         $('check-body').innerHTML = `<div class="check-bad">Не удалось проверить: ${escapeHtml(err.message)}. Нужна сеть.</div>`;
         return;
