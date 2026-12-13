@@ -149,6 +149,10 @@ async function migrate() {
         ["gender",      "ALTER TABLE words ADD COLUMN gender TEXT DEFAULT ''"],
         ["forms",       "ALTER TABLE words ADD COLUMN forms TEXT DEFAULT '{}'"],
         ["mnemonic",    "ALTER TABLE words ADD COLUMN mnemonic TEXT DEFAULT ''"],
+        // FSRS (js/fsrs.js): стабильность в днях и трудность 1…10. 0 — нет
+        // состояния, клиент восстановит его из истории.
+        ["fsrsS",       "ALTER TABLE words ADD COLUMN fsrsS REAL DEFAULT 0"],
+        ["fsrsD",       "ALTER TABLE words ADD COLUMN fsrsD REAL DEFAULT 0"],
     ];
     const cols = new Set((await all("PRAGMA table_info(words)")).map(c => c.name));
     for (const [col, sql] of migrations) {
@@ -388,6 +392,8 @@ function rowToWord(row) {
         gender: GENDER_VALUES.has(row.gender) ? row.gender : '',
         forms: parseForms(row.forms),
         mnemonic: typeof row.mnemonic === 'string' ? row.mnemonic : '',
+        fsrsS: Number(row.fsrsS) || 0,
+        fsrsD: Number(row.fsrsD) || 0,
     };
 }
 
@@ -434,6 +440,8 @@ function whyInvalid(w) {
     if (!historyOk) return 'history';
     if (!grammarOk) return 'pos/gender/forms';
     if (!(w.mnemonic === undefined || w.mnemonic === null || typeof w.mnemonic === 'string')) return 'mnemonic';
+    const optNum = (v, lo, hi) => v === undefined || v === null || (typeof v === 'number' && v >= lo && v <= hi);
+    if (!optNum(w.fsrsS, 0, 36500) || !optNum(w.fsrsD, 0, 10)) return 'fsrs';
     return '';
 }
 
@@ -449,8 +457,8 @@ let writeQueue = Promise.resolve();
 const UPSERT_SQL = `
     INSERT INTO words (id, original, translate, example, exampleTranslate, level,
                        nextReview, forgetStep, tags, sm2EF, sm2Interval, sm2Reps,
-                       history, addedAt, pos, gender, forms, mnemonic)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       history, addedAt, pos, gender, forms, mnemonic, fsrsS, fsrsD)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
         original = excluded.original, translate = excluded.translate,
         example = excluded.example, exampleTranslate = excluded.exampleTranslate,
@@ -460,7 +468,9 @@ const UPSERT_SQL = `
         sm2Reps = excluded.sm2Reps, history = excluded.history,
         addedAt = excluded.addedAt, pos = excluded.pos,
         gender = excluded.gender, forms = excluded.forms,
-        mnemonic = COALESCE(excluded.mnemonic, words.mnemonic)`;
+        mnemonic = COALESCE(excluded.mnemonic, words.mnemonic),
+        fsrsS = COALESCE(excluded.fsrsS, words.fsrsS),
+        fsrsD = COALESCE(excluded.fsrsD, words.fsrsD)`;
 
 function wordParams(w) {
     return [
@@ -485,6 +495,9 @@ function wordParams(w) {
         // NULL, и запоминалка на сервере остаётся (COALESCE в UPSERT_SQL);
         // пустая строка — очистить.
         typeof w.mnemonic === 'string' ? w.mnemonic.slice(0, 300) : null,
+        // Как mnemonic: нет поля (старый клиент) — NULL, серверное остаётся.
+        typeof w.fsrsS === 'number' ? w.fsrsS : null,
+        typeof w.fsrsD === 'number' ? w.fsrsD : null,
     ];
 }
 
@@ -795,7 +808,8 @@ async function healthStats() {
         if (s && s.lastFail > s.lastOk) attention.push(`${label}: последний вызов не удался — ${s.lastError || 'без текста'}`);
     }
     if (backups && backups.files && Date.now() - backups.newest > 2 * 24 * 3600e3) attention.push('Бэкап базы старше двух дней');
-    if (backups && backups.files === 0) attention.push('Бэкапов базы нет');
+    if (!backups) attention.push(`Каталог бэкапов недоступен: ${BACKUP_DIR}`);
+    else if (backups.files === 0) attention.push('Бэкапов базы нет');
     const ttsStatus = tts.status();
     if (!ttsStatus.available) attention.push('Озвучка Piper не установлена — работает голос браузера');
     return {
@@ -817,8 +831,11 @@ if (require.main === module) {
         log.error('crash', { err, stack: err?.stack?.split('\n').slice(0, 6).join(' | ') });
         process.exit(1);
     });
+    // Как и Node по умолчанию: необработанный отказ — выход, systemd перезапустит;
+    // жить дальше в неизвестном состоянии хуже.
     process.on('unhandledRejection', (err) => {
         log.error('unhandled_rejection', { err, stack: err?.stack?.split('\n').slice(0, 6).join(' | ') });
+        process.exit(1);
     });
 }
 

@@ -146,13 +146,15 @@ test('sm2: "again" lowers the ease factor, but never below 1.3', async () => {
     assert.equal(w.sm2EF, 1.3);
 });
 
-test('sm2: four "good" answers in a row make a word learned (level 5)', async () => {
-    // Это же написано в окне «Как это работает»: 1 → 6 → 15 → 38 дней.
+test('sm2: three "good" answers on time make a word learned (level 5)', async () => {
+    // С 13.12.2026 интервалы считает FSRS. Это же написано в окне «Как это
+    // работает»: 2 дня → ~11 → ~1,5 месяца → ~5 месяцев.
     const { sm2 } = await load('srs.js');
     const w = {};
     const path = [];
-    for (let i = 0; i < 4; i++) { sm2(w, 2, i * DAY, NO_FUZZ); path.push([w.sm2Interval, w.level]); }
-    assert.deepStrictEqual(path, [[1, 1], [6, 3], [15, 4], [38, 5]]);
+    let t = 0;
+    for (let i = 0; i < 4; i++) { sm2(w, 2, t, NO_FUZZ); path.push([w.sm2Interval, w.level]); t = w.nextReview; }
+    assert.deepStrictEqual(path, [[2, 1], [11, 4], [46, 5], [163, 5]]);
 });
 
 // Повтор в тот же день — доучивание, расписание он не двигает.
@@ -172,7 +174,7 @@ test('sm2: only the first answer of the day moves the schedule', async () => {
     sm2(w, 2, 1000 + 180_000);
     assert.equal(w.history.length, 2, 'later repeats are not recorded');
     sm2(w, 2, 1000 + DAY + 1000, NO_FUZZ); // завтра помню
-    assert.equal(w.sm2Interval, 6);
+    assert.ok(w.sm2Interval >= 2 && w.sm2Interval < 11, `after a lapse it grows slower than a fresh good path: ${w.sm2Interval}`);
 });
 
 test('sm2: a forgotten word that was known loses ease only once a day', async () => {
@@ -260,12 +262,13 @@ test('practiceQueue prefers due words, then hard ones, and never exceeds the siz
     assert.deepStrictEqual(practiceQueue(words, { now, only: w => w.id === 5 }).map(w => w.id), [5]);
 });
 
-test('sm2: intervals grow 1 → 6 → ×EF on "good"', async () => {
+test('sm2: an early review grows the interval less than one on time (FSRS)', async () => {
     const { sm2 } = await load('srs.js');
-    const w = {};
-    sm2(w, 2, 0, NO_FUZZ); assert.equal(w.sm2Interval, 1);
-    sm2(w, 2, DAY, NO_FUZZ); assert.equal(w.sm2Interval, 6);
-    sm2(w, 2, 2 * DAY, NO_FUZZ); assert.equal(w.sm2Interval, Math.round(6 * w.sm2EF));
+    const early = {}, onTime = {};
+    for (const w of [early, onTime]) { sm2(w, 2, 0, NO_FUZZ); sm2(w, 2, w.nextReview, NO_FUZZ); }
+    sm2(early, 2, early.history[1].ts + DAY, NO_FUZZ);
+    sm2(onTime, 2, onTime.nextReview, NO_FUZZ);
+    assert.ok(early.sm2Interval < onTime.sm2Interval, `${early.sm2Interval} < ${onTime.sm2Interval}`);
 });
 
 test('sm2 keeps at most 30 history entries', async () => {
@@ -716,17 +719,17 @@ test('answers made while the first load is in flight are kept, saved and sent', 
 const fresh = (id, extra = {}) => ({ id, original: `ord${id}`, translate: `слово${id}`, level: 0, nextReview: 0,
     sm2EF: 2.5, sm2Interval: 1, sm2Reps: 0, history: [], addedAt: id, ...extra });
 
-test('an easy answer moves the word half as far and keeps EF', async () => {
+test('an easy answer (from options) moves the word less far and keeps EF', async () => {
     const { sm2 } = await load('srs.js');
     const easy = fresh(1), normal = fresh(2);
     sm2(easy, 2, 0, NO_FUZZ, { easy: true });
     sm2(normal, 2, 0, NO_FUZZ);
     assert.equal(easy.sm2EF, 2.5, 'EF is not touched');
     assert.equal(easy.history[0].e, 1, 'marked as easy in the history');
-    sm2(easy, 2, DAY, NO_FUZZ, { easy: true });
-    sm2(normal, 2, DAY, NO_FUZZ);
-    assert.equal(normal.sm2Interval, 6);
-    assert.equal(easy.sm2Interval, 3, 'half of 6');
+    assert.ok(easy.sm2Interval < normal.sm2Interval);
+    sm2(easy, 2, 3 * DAY, NO_FUZZ, { easy: true });
+    sm2(normal, 2, 3 * DAY, NO_FUZZ);
+    assert.ok(easy.sm2Interval < normal.sm2Interval, `${easy.sm2Interval} < ${normal.sm2Interval}`);
     assert.equal(easy.sm2EF, 2.5);
 });
 

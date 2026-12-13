@@ -58,15 +58,22 @@ function clip(v) {
     return s.length > FIELD_MAX ? s.slice(0, FIELD_MAX) + '…' : s;
 }
 
+// Абсолютные пути в стеке (/home/…/server.js:12) → имя файла: журнал копируют
+// и пересылают, домашний каталог там ни к чему.
+function shortPaths(s) {
+    return String(s).replace(/(?:file:\/\/)?(?:[A-Za-z]:)?(?:[\\/][^\s\\/():]+)+[\\/]([^\s\\/():]+)/g, '$1');
+}
+
 function cleanFields(fields) {
     const out = {};
     if (!fields || typeof fields !== 'object') return out;
     for (const [k, v] of Object.entries(fields)) {
         if (SECRET.test(k)) { out[k] = '***'; continue; }
+        if (k === 'stack' && typeof v === 'string') { out[k] = clip(shortPaths(v)); continue; }
         if (v instanceof Error) {
             out[k] = clip(v);
             // Стек — только у ошибок кода, не у сетевых отказов.
-            if (v.stack && !(v.name === 'AbortError' || v.name === 'TimeoutError' || v.code)) out.stack = clip(v.stack.split('\n').slice(1, 4).join(' | '));
+            if (v.stack && !(v.name === 'AbortError' || v.name === 'TimeoutError' || v.code)) out.stack = clip(shortPaths(v.stack.split('\n').slice(1, 4).join(' | ')));
             continue;
         }
         const c = clip(v);
@@ -84,7 +91,30 @@ function format(e) {
     return line.length > LINE_MAX ? line.slice(0, LINE_MAX) + '…' : line;
 }
 
+// Лимит записи в файл: не больше FILE_PER_MIN событий одного имени в минуту.
+// Иначе вечный повтор (отвергнутое слово каждые 30 с) или чужой спам
+// (запросы с чужим Host, ошибки браузера) прокрутили бы файл за часы, и
+// настоящая ошибка ночью к утру исчезла бы. Сверх лимита — только счёт:
+// следующая записанная строка этого события несёт suppressed=N.
+const FILE_PER_MIN = 20;
+const fileBudget = new Map();   // event → { minute, n, suppressed }
+function allowFile(e) {
+    const minute = Math.floor(e.ts / 60000);
+    let b = fileBudget.get(e.event);
+    if (!b || b.minute !== minute) {
+        const suppressed = b?.suppressed || 0;
+        b = { minute, n: 0, suppressed };
+        fileBudget.set(e.event, b);
+        if (fileBudget.size > 1000) fileBudget.delete(fileBudget.keys().next().value);
+    }
+    if (b.n >= FILE_PER_MIN) { b.suppressed++; return false; }
+    b.n++;
+    if (b.suppressed) { e.fields.suppressed = String(b.suppressed); b.suppressed = 0; }
+    return true;
+}
+
 function persist(e) {
+    if (!allowFile(e)) return;
     try {
         fs.mkdirSync(config.dir, { recursive: true });
         const file = path.join(config.dir, 'events.jsonl');
@@ -101,7 +131,9 @@ function write(level, event, fields) {
     try {
         if (!(level in SYSLOG)) level = 'info';
         const e = { ts: Date.now(), level, event: String(event || 'event').slice(0, 60), fields: cleanFields(fields) };
-        if (LEVELS[level] >= LEVELS.info) {
+        // Удачный запрос (http, info) — только в journald: в кольце страницы
+        // «Журнал» он забивал бы «Последние события» шумом.
+        if (LEVELS[level] >= LEVELS.info && !(e.event === 'http' && level === 'info')) {
             ring.push(e);
             if (ring.length > RING_SIZE) ring.splice(0, ring.length - RING_SIZE);
         }
@@ -168,6 +200,7 @@ function _reset() {
     ring.length = 0;
     counters.warn = counters.error = counters.writeErrors = 0;
     for (const k of Object.keys(health)) delete health[k];
+    fileBudget.clear();
 }
 
-module.exports = { log, mark, health, counters, startedAt, config, persisted, recent, clip, format, _reset, LEVELS };
+module.exports = { shortPaths, log, mark, health, counters, startedAt, config, persisted, recent, clip, format, _reset, LEVELS };

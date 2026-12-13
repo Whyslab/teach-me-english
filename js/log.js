@@ -62,7 +62,13 @@ export function createLogger({ send, storage = null, now = () => Date.now(), con
             const entry = { level, event: ev, message: msg, ts: now() };
             if (stack) entry.stack = clip(stack, STACK_MAX);
             if (extra.rid) entry.rid = String(extra.rid);
-            if (extra.ctx && typeof extra.ctx === 'object') entry.ctx = extra.ctx;
+            // Контекст — копией и коротким: кольцевая ссылка или огромный объект
+            // в очереди сломали бы отправку всей очереди.
+            if (extra.ctx && typeof extra.ctx === 'object') {
+                let s = '';
+                try { s = JSON.stringify(extra.ctx); } catch { s = ''; }
+                if (s && s !== '{}') entry.ctx = s.length <= 400 ? JSON.parse(s) : { cut: s.slice(0, 400) };
+            }
             if (typeof location !== 'undefined') entry.url = clip(location.pathname + location.hash, 200);
 
             recent.push({ level, event: ev, message: msg, ts: entry.ts });
@@ -90,10 +96,11 @@ export function createLogger({ send, storage = null, now = () => Date.now(), con
         const batch = queue.slice(0, BATCH);
         sending = (async () => {
             try {
+                await null;   // ниже всё внутри промиса: sending уже присвоен, finally его сбросит
                 const status = await send(JSON.stringify({ entries: batch }));
-                if (status >= 200 && status < 300 || status === 400) {
-                    // 400 — сервер считает записи мусором: повтор не поможет.
-                    if (status === 400) con?.warn?.call(con, '[log] сервер отверг записи журнала', batch);
+                if (status >= 200 && status < 300 || status === 400 || status === 413 || status === 403) {
+                    // 400/413/403 — сервер не примет эти записи никогда: повтор не поможет.
+                    if (status >= 400) con?.warn?.call(con, `[log] сервер отверг записи журнала (${status})`, batch);
                     queue = queue.filter(e => !batch.includes(e));
                     backoff = 0;
                     retryAt = 0;
@@ -159,6 +166,10 @@ export async function httpFailure(res) {
 }
 
 // Сетевой сбой (офлайн, таймаут) — не ошибка кода, а предупреждение.
+// TypeError бывает и ошибкой кода (undefined.length) — сетевой он только с
+// текстом браузера о сети: Chrome «Failed to fetch», Firefox «NetworkError…»,
+// Safari «Load failed».
 export function isNetworkError(err) {
-    return err?.name === 'TypeError' || err?.name === 'TimeoutError' || err?.name === 'AbortError';
+    if (err?.name === 'TimeoutError' || err?.name === 'AbortError') return true;
+    return err?.name === 'TypeError' && /fetch|network|load failed/i.test(String(err.message));
 }

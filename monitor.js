@@ -51,6 +51,7 @@ function requestLogger(req, res, next) {
         if (res.locals.err) fields.err = res.locals.err;
         if (!finished) return log.info('http.aborted', fields);   // клиент ушёл, не дождавшись
         const st = res.statusCode;
+        if (st === 421) return;   // чужой Host уже записан как security.unknown_host
         if (st >= 500) log.error('http', fields);
         else if (st >= 400 && st !== 404) log.warn('http', fields);
         else if (ms > SLOW_MS(req.path)) log.warn('http.slow', fields);
@@ -81,7 +82,10 @@ function cleanClientEntry(e) {
     if (typeof e.rid === 'string' && /^[0-9a-f]{8}$/.test(e.rid)) out.rid = e.rid;
     if (typeof e.version === 'string' && e.version) out.ver = str(e.version, 20);
     if (Number.isInteger(e.count) && e.count > 1) out.count = Math.min(e.count, 100000);
-    if (Number.isFinite(e.ts)) out.at = new Date(e.ts).toISOString();
+    if (Number.isFinite(e.ts)) {
+        const d = new Date(e.ts);
+        if (!Number.isNaN(d.getTime())) out.at = d.toISOString();   // 1e20 — не дата
+    }
     if (e.ctx && typeof e.ctx === 'object' && !Array.isArray(e.ctx)) {
         let ctx = '';
         try { ctx = JSON.stringify(e.ctx); } catch { /* кольцевая ссылка — без контекста */ }
@@ -96,6 +100,14 @@ const clientLimiter = rateLimit({ windowMs: 60 * 1000, max: 30, standardHeaders:
 // text/plain — для sendBeacon при закрытии вкладки (application/json он не шлёт
 // без предварительного запроса CORS).
 router.post('/api/client-log', clientLimiter, express.text({ type: 'text/plain', limit: '64kb' }), (req, res) => {
+    // text/plain — «простой» запрос: чужая страница в том же браузере может
+    // послать его без предварительной проверки CORS. Браузер помечает такой
+    // запрос Sec-Fetch-Site: cross-site — его не принимаем.
+    const site = req.headers['sec-fetch-site'];
+    if (site && site !== 'same-origin' && site !== 'none') {
+        log.warn('security.cross_site_log', { site, origin: req.headers.origin });
+        return res.status(403).json({ error: 'cross-site' });
+    }
     let body = req.body;
     if (typeof body === 'string') {
         try { body = JSON.parse(body); } catch { return res.status(400).json({ error: 'bad json' }); }
@@ -123,7 +135,13 @@ const deps = {
     stats: async () => ({}),
 };
 
-router.get('/api/health', async (req, res) => {
+// Страница «Журнал» спрашивает редко; лимит и кеш на 5 с — чтобы цикл
+// запросов не читал файлы журнала и каталог кеша озвучки без конца.
+const viewLimiter = rateLimit({ windowMs: 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false });
+let healthCache = { at: 0, body: null };
+
+router.get('/api/health', viewLimiter, async (req, res) => {
+    if (healthCache.body && Date.now() - healthCache.at < 5000) return res.json(healthCache.body);
     const day = Date.now() - 24 * 60 * 60 * 1000;
     const last24 = persisted({ limit: 5000, since: day });
     let stats = {};
@@ -133,7 +151,8 @@ router.get('/api/health', async (req, res) => {
         stats = { error: err.message };
         log.error('health.stats_failed', { err });
     }
-    res.json({
+    healthCache = { at: Date.now(), body: null };
+    res.json(healthCache.body = {
         ok,
         version: deps.version(),
         node: process.version,
@@ -148,7 +167,7 @@ router.get('/api/health', async (req, res) => {
     });
 });
 
-router.get('/api/logs', (req, res) => {
+router.get('/api/logs', viewLimiter, (req, res) => {
     const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 200));
     res.json({
         problems: persisted({ limit }),
@@ -156,4 +175,6 @@ router.get('/api/logs', (req, res) => {
     });
 });
 
-module.exports = { router, requestLogger, deviceOf, cleanClientEntry, deps };
+function resetHealthCache() { healthCache = { at: 0, body: null }; }
+
+module.exports = { router, requestLogger, deviceOf, cleanClientEntry, deps, resetHealthCache };

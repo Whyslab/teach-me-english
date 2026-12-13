@@ -21,7 +21,7 @@ test('the main training moves the schedule, practice does not', async () => {
 
     const before = await scheduleOf(page);
     await page.click('[data-action="start-quiz"]');
-    assert.match(await page.textContent('#tr-source'), /Практика/);
+    assert.equal(await page.isVisible('#tr-source'), false, 'no practice badge since 13.12 (review 08.12)');
     await page.keyboard.press('1');
     await page.waitForTimeout(300);
     await page.keyboard.press('Escape');
@@ -227,7 +227,8 @@ test('the help explains levels and opens from the settings', async () => {
     assert.ok(await page.isVisible('#help-modal'));
     const text = await page.textContent('#help-modal');
     assert.match(text, /21 день/);
-    assert.match(text, /4-м правильном ответе/);
+    assert.match(text, /3-м правильном ответе/);
+    assert.match(text, /FSRS/);
     await page.keyboard.press('Escape');
     assert.equal(await page.isVisible('#help-modal'), false);
     await context.close();
@@ -329,7 +330,7 @@ test('listening: a sentence plays, the translation is chosen, then the sentence 
     await page.keyboard.press(String(options.indexOf(right) + 1));
     assert.match(await page.textContent('#tr-feedback'), /Верно/);
     assert.ok(await page.isVisible('#listen-sentence'));
-    assert.equal(await page.textContent('#tr-source'), 'Практика — расписание не меняется');
+    assert.equal(await page.isVisible('#tr-source'), false);
     assert.deepStrictEqual(errors, []);
     await page.keyboard.press('Escape');
     await context.close();

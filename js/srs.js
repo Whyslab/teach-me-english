@@ -2,6 +2,7 @@
 // Модуль без DOM — тестируется напрямую.
 import { DAY_MS, sanitizeTags, shuffle, toDayKey } from './util.js';
 import { POS, GENDERS, formsFor } from './norsk.js';
+import { nextState, gradeOf, intervalDays, urgency } from './fsrs.js';
 
 // Через сколько повторить «Не помню».
 export const AGAIN_DELAY_MS = 10 * 60 * 1000;
@@ -41,6 +42,42 @@ export function fuzzInterval(days, random = Math.random) {
     return Math.max(1, days + Math.round((random() * 2 - 1) * spread));
 }
 
+// ---------------------------------------------------------------------------
+// FSRS (js/fsrs.js) — с 13.12.2026 интервалы считает он, а не SM-2.
+// У слова fsrsS (стабильность, дни) и fsrsD (трудность 1…10). Слова, отвеченные
+// до перехода, получают их из истории при первом ответе (fsrsFromHistory),
+// а все сразу — разовым пересчётом deploy/fsrs-migrate.js.
+// ---------------------------------------------------------------------------
+// Сколько календарных дней между двумя моментами (по местному времени):
+// FSRS считает в днях, и ответ вечером и утром — это «через день».
+export function dayGap(from, to) {
+    const a = new Date(from); a.setHours(12, 0, 0, 0);
+    const b = new Date(to); b.setHours(12, 0, 0, 0);
+    return Math.max(0, Math.round((b - a) / DAY_MS));
+}
+
+export function fsrsState(word) {
+    return word.fsrsS > 0 && word.fsrsD >= 1 ? { s: word.fsrsS, d: word.fsrsD } : null;
+}
+
+// Состояние FSRS по истории ответов: первый ответ дня — обычный шаг,
+// «вспомнил после ошибки» в тот же день (r) — краткосрочный шаг (t = 0).
+export function fsrsFromHistory(history = []) {
+    let st = null;
+    let prev = 0;
+    for (const h of [...history].filter(x => x && Number.isFinite(x.ts)).sort((a, b) => a.ts - b.ts)) {
+        if (h.r) { if (st) st = nextState(st, 0, 3); }
+        else st = nextState(st, st ? dayGap(prev, h.ts) : 0, gradeOf(h.q, Boolean(h.e)));
+        prev = h.ts;
+    }
+    return st;
+}
+
+function storeFsrs(word, st) {
+    word.fsrsS = Math.round(st.s * 10000) / 10000;
+    word.fsrsD = Math.round(st.d * 10000) / 10000;
+}
+
 // easy — ответ в лёгком задании урока (выбор из 4, пары, правда/ложь).
 // Угадать из вариантов проще, чем вспомнить самому, поэтому верный ответ
 // двигает слово вдвое меньше, чем «помню», и не трогает EF: иначе каждое
@@ -67,12 +104,20 @@ export function sm2(word, quality, now = Date.now(), random = Math.random, { eas
             word.sm2Interval = 1;
             word.level = levelFromInterval(1);
             word.nextReview = now + DAY_MS;
+            const st = fsrsState(word) || fsrsFromHistory(word.history);
+            if (st) storeFsrs(word, nextState(st, 0, 3));
             pushHistory(word, { ts: now, q: quality, ef: Math.round(word.sm2EF * 100) / 100, r: 1 });
         } else {
             word.nextReview = now + word.sm2Interval * DAY_MS;
         }
         return word;
     }
+
+    // FSRS: состояние до ответа (у старых слов — из истории) и после.
+    const before = fsrsState(word) || fsrsFromHistory(word.history);
+    const last = word.history?.[word.history.length - 1];
+    const fsrs = nextState(before, before && last ? dayGap(last.ts, now) : 0, gradeOf(quality, easy));
+    storeFsrs(word, fsrs);
 
     if (quality === 0) {
         // Забытое слово становится «тяжелее»: дальше его интервалы растут
@@ -85,16 +130,15 @@ export function sm2(word, quality, now = Date.now(), random = Math.random, { eas
         word.nextReview = now + AGAIN_DELAY_MS;
         word.forgetStep = (word.forgetStep || 0) + 1;
     } else {
+        // EF (лёгкость SM-2) больше не задаёт интервал, но остаётся мерой
+        // трудности слова в статистике и в «трудных».
         const q = easy ? 2 : quality;
         if (!easy) word.sm2EF = Math.max(1.3, word.sm2EF + (0.1 - (3 - q) * (0.08 + (3 - q) * 0.02)));
 
-        if (word.sm2Reps === 0) word.sm2Interval = 1;
-        else if (word.sm2Reps === 1) word.sm2Interval = 6;
-        else word.sm2Interval = Math.round(word.sm2Interval * word.sm2EF);
-
-        if (quality === 1 || easy) word.sm2Interval = Math.max(1, Math.round(word.sm2Interval * 0.5));
-        if (quality === 3 && !easy) word.sm2Interval = Math.round(word.sm2Interval * 1.3);
-        word.sm2Interval = fuzzInterval(word.sm2Interval, random);
+        // Интервал — по FSRS: через сколько дней вероятность вспомнить упадёт
+        // до 90 %. «Трудно» (опечатка в æøå, угадал из вариантов) FSRS сам
+        // растит медленнее, чем «помню».
+        word.sm2Interval = fuzzInterval(intervalDays(fsrs.s), random);
         // Пиявка: пока не вспомнили 3 раза подряд (с этим ответом), не дальше 3 дней.
         if (lapses(word) >= LEECH_LAPSES && recallStreak(word) + (easy ? 0 : 1) < LEECH_CURED_STREAK) {
             word.sm2Interval = Math.min(word.sm2Interval, LEECH_MAX_INTERVAL);
@@ -165,7 +209,7 @@ export function lastReview(word) {
 export function replayHistory(word, mapQuality = (q) => q) {
     const out = {
         ...word, level: 0, nextReview: 0, forgetStep: 0,
-        sm2EF: 2.5, sm2Interval: 1, sm2Reps: 0, history: [],
+        sm2EF: 2.5, sm2Interval: 1, sm2Reps: 0, history: [], fsrsS: 0, fsrsD: 0,
     };
     const entries = [...(word.history || [])].sort((a, b) => a.ts - b.ts);
     for (const h of entries) sm2(out, mapQuality(h.q), h.ts, () => 0.5, { easy: Boolean(h.e) });
@@ -216,6 +260,9 @@ export function normalizeWord(word) {
         gender: pos === 'noun' && GENDERS[word.gender] ? word.gender : '',
         forms: normalizeForms(pos, word.forms),
         mnemonic: typeof word.mnemonic === 'string' ? word.mnemonic.trim().slice(0, 300) : '',
+        // Мусор вместо чисел — как будто состояния нет: оно восстановится из истории.
+        fsrsS: Number(word.fsrsS) > 0 && Number(word.fsrsS) <= 36500 ? Number(word.fsrsS) : 0,
+        fsrsD: Number(word.fsrsD) >= 1 && Number(word.fsrsD) <= 10 ? Number(word.fsrsD) : 0,
     };
 }
 
@@ -263,6 +310,30 @@ export function practiceQueue(words, { now = Date.now(), size = 20, only = null 
 //
 // Возвращает { reviews, fresh, queue, paused }: queue — перемешанные
 // повторения, после них новые слова в порядке добавления.
+// Порядок повторений: сначала самые срочные (js/fsrs.js urgency — сколько
+// вероятности вспомнить слово потеряет за следующие сутки). Раньше порядок был
+// случайным: после перерыва в 5 дней урок из 8 слов брал любые 8 из 179, и
+// хрупкие недавние слова ждали своей очереди днями. Равные — вперемешку.
+export function byUrgency(reviews, now = Date.now()) {
+    const score = new Map(reviews.map(w => {
+        const st = fsrsState(w) || fsrsFromHistory(w.history);
+        const last = lastReview(w);
+        return [w, st && last ? urgency(st, dayGap(last.ts, now)) : 1];
+    }));
+    return shuffle(reviews).sort((a, b) => score.get(b) - score.get(a));
+}
+
+// Долг после перерыва: сколько разобрать сегодня, чтобы долг ушёл за пару
+// дней и урок не казался бесконечным. Меньше BACKLOG_MIN — не долг.
+// done — сколько слов уже повторено сегодня.
+export const BACKLOG_MIN = 40;
+export function backlogPlan(due, done = 0) {
+    if (due + done < BACKLOG_MIN) return null;
+    const total = due + done;
+    const today = Math.min(total, Math.max(BACKLOG_MIN, Math.ceil(total / 3)));
+    return { total, today, done, left: Math.max(0, today - done), days: Math.ceil(total / today) };
+}
+
 export function selectSession(words, { now = Date.now(), newLimit = 15, introducedToday = 0, ignoreLimit = false, pauseNewAt = 0 } = {}) {
     const reviews = words.filter(w => !isNew(w) && isDue(w, now));
     const allNew = words
@@ -271,5 +342,5 @@ export function selectSession(words, { now = Date.now(), newLimit = 15, introduc
     const paused = !ignoreLimit && pauseNewAt > 0 && reviews.length >= pauseNewAt;
     const room = ignoreLimit ? allNew.length : paused ? 0 : Math.max(0, newLimit - introducedToday);
     const fresh = allNew.slice(0, room);
-    return { reviews, fresh, queue: [...shuffle(reviews), ...fresh], paused };
+    return { reviews, fresh, queue: [...byUrgency(reviews, now), ...fresh], paused };
 }

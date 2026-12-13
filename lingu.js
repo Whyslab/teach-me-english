@@ -231,7 +231,9 @@ async function translate(text) {
             log.warn('translator.mymemory_http', { st: res.status });
             return '';
         }
-        return pickTranslation(await res.json(), q);
+        const out = pickTranslation(await res.json(), q);
+        if (out) mark('translator', true);   // запасной ответил — переводчик работает
+        return out;
     } catch (err) {
         log.warn('translator.mymemory_failed', { err });
         return '';

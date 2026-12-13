@@ -37,7 +37,9 @@ export const MODE_LABEL = {
 export const SOURCE_LABEL = {
     due: '',
     marathon: 'Марафон — без лимита новых слов',
-    practice: 'Практика — расписание не меняется',
+    // Без таблетки (ревью 08.12): режим и так виден по заданию, а что практика
+    // не двигает расписание — сказано в итогах и в «Как это работает».
+    practice: '',
     lesson: '',
     hard: 'Трудные слова · практика',
 };
@@ -129,6 +131,7 @@ export function snapshot() {
         word: w && {
             id: w.id, level: w.level, nextReview: w.nextReview, forgetStep: w.forgetStep,
             sm2EF: w.sm2EF, sm2Interval: w.sm2Interval, sm2Reps: w.sm2Reps,
+            fsrsS: w.fsrsS || 0, fsrsD: w.fsrsD || 0,
             history: [...(w.history || [])],
         },
     };

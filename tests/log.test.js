@@ -34,6 +34,7 @@ test.after(() => {
 });
 test.beforeEach(() => {
     logm._reset();
+    monitor.resetHealthCache();
     for (const f of fs.readdirSync(LOG_DIR)) fs.rmSync(path.join(LOG_DIR, f));
 });
 
@@ -84,7 +85,8 @@ test('the file rotates past its limit and both halves are still read', (t) => {
     const saved = config.fileMax;
     config.fileMax = 2000;
     t.after(() => { config.fileMax = saved; });
-    for (let i = 0; i < 60; i++) log.warn('x.rot', { i, pad: 'p'.repeat(50) });
+    // Разные имена событий: одно имя упёрлось бы в лимит 20 строк в минуту.
+    for (let i = 0; i < 60; i++) log.warn(`x.rot${i % 4}`, { i, pad: 'p'.repeat(50) });
     const files = fs.readdirSync(LOG_DIR).sort();
     assert.deepStrictEqual(files, ['events.1.jsonl', 'events.jsonl']);
     for (const f of files) assert.ok(fs.statSync(path.join(LOG_DIR, f)).size < 2000 + 400, `${f} stays near the limit`);
@@ -122,12 +124,29 @@ test('mark keeps the last success and failure of a subsystem', () => {
 test('every response carries a request id; API calls are logged with code, time and device', async () => {
     const res = await request(app).get('/api/words').set('User-Agent', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1').expect(200);
     assert.match(res.headers['x-request-id'], /^[0-9a-f]{8}$/);
-    const e = recent().find(x => x.event === 'http' && x.fields.path === '/api/words');
+    // Удачный запрос идёт только в journald (в кольце «Журнала» он был бы шумом).
+    assert.ok(!recent().some(x => x.event === 'http' && x.fields.path === '/api/words'), 'not in the page ring');
+    const saved = config.level;
+    config.level = 'debug';
+    const out = [];
+    const write = process.stdout.write;
+    process.stdout.write = (s) => { out.push(String(s)); return true; };
+    let res2;
+    try {
+        res2 = await request(app).get('/api/words').set('User-Agent', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1').expect(200);
+    } finally { process.stdout.write = write; config.level = saved; }
+    const line = out.find(l => / http /.test(l) && l.includes('/api/words'));
+    assert.ok(line, 'logged to journald');
+    assert.ok(line.includes(`rid=${res2.headers['x-request-id']}`) && line.includes('st=200') && line.includes('dev=iPhone'), line);
+});
+
+test('request id: an error response is in the page ring with its id', async () => {
+    const res = await request(app).post('/api/words/batch').send({ upserts: [{ id: 'x' }] });
+    assert.ok(res.status >= 400);
+    const e = recent().find(x => x.event === 'http' && x.fields.path === '/api/words/batch');
     assert.ok(e, 'logged');
     assert.equal(e.fields.rid, res.headers['x-request-id']);
-    assert.equal(e.fields.st, '200');
-    assert.equal(e.fields.dev, 'iPhone');
-    assert.equal(e.level, 'info');
+    assert.equal(e.level, 'warn');
 });
 
 test('a 4xx is a warning with the server error text; a 404 of a static file is not noise', async () => {
@@ -396,4 +415,64 @@ test('journal page titles: known events in words, unknown as name and fields', a
     const text = asText({ health: { version: 'abc1234', attention: ['Бэкап базы старше двух дней'], errors24h: 1 }, problems: [{ ts: now, level: 'error', event: 'crash', fields: { err: 'x' } }] }, now);
     assert.match(text, /! Бэкап базы старше двух дней/);
     assert.match(text, /ERROR crash/);
+});
+
+// ---------------------------------------------------------------------------
+// После ревью 13.12: спам не вытесняет журнал, чужие страницы не пишут в него
+// ---------------------------------------------------------------------------
+test('one event repeated in a loop is written to the file at most 20 times a minute, the rest is counted', () => {
+    for (let i = 0; i < 100; i++) log.warn('x.loop', { i });
+    log.warn('x.other');
+    const saved = persisted({ limit: 1000 });
+    assert.equal(saved.filter(e => e.event === 'x.loop').length, 20);
+    assert.ok(saved.some(e => e.event === 'x.other'), 'another event still gets through');
+    assert.equal(logm.counters.warn, 101, 'all are counted');
+});
+
+test('a foreign Host gives one line, not two', async () => {
+    await request(app).get('/api/words').set('Host', 'evil.example').expect(421);
+    assert.deepStrictEqual(persisted().map(e => e.event), ['security.unknown_host']);
+});
+
+test('a page on another site cannot write into the log (Sec-Fetch-Site: cross-site)', async () => {
+    const body = JSON.stringify({ entries: [{ level: 'error', event: 'fake', message: 'x' }] });
+    await request(app).post('/api/client-log').set('Content-Type', 'text/plain').set('Sec-Fetch-Site', 'cross-site').send(body).expect(403);
+    assert.ok(!persisted().some(e => e.event === 'client.fake'));
+    await request(app).post('/api/client-log').set('Content-Type', 'text/plain').set('Sec-Fetch-Site', 'same-origin').send(body).expect(200);
+});
+
+test('a timestamp that is not a date does not crash the endpoint', async () => {
+    await request(app).post('/api/client-log').send({ entries: [{ level: 'warn', event: 'x.ts', message: 'm', ts: 1e20 }] }).expect(200);
+});
+
+test('stack paths are shortened to file names', () => {
+    assert.equal(logm.shortPaths('at f (/home/bogdan/Projects/x/server.js:12:3)'), 'at f (server.js:12:3)');
+    const s = log.error('x.paths', { stack: 'Error: x | at g (/home/bogdan/Projects/x/ai.js:5:1)' });
+    assert.equal(s.fields.stack, 'Error: x | at g (ai.js:5:1)', 'a stack given as text too');
+    const e = log.error('x.paths', { err: new TypeError('boom') });
+    assert.doesNotMatch(e.fields.stack, /\/home\/|\/tmp\//);
+});
+
+test('client log: a circular or huge context does not jam the queue; 413 drops the batch', async () => {
+    const { createLogger, isNetworkError } = await load('log.js');
+    let calls = 0;
+    let status = 200;
+    const L = createLogger({ send: async () => { calls++; return status; }, storage: memStorage(), console: null });
+    const circ = {}; circ.self = circ;
+    L.error('x.circ', 'boom', { ctx: circ });
+    L.error('x.big', 'boom', { ctx: { s: 'y'.repeat(5000) } });
+    assert.equal(await L.flush(), true);
+    assert.equal(calls, 1);
+    L.warn('x.a', 'm');
+    status = 413;
+    assert.equal(await L.flush(), true, '413 — not retried');
+    assert.equal(isNetworkError(new TypeError('Failed to fetch')), true);
+    assert.equal(isNetworkError(new TypeError("Cannot read properties of undefined (reading 'length')")), false);
+});
+
+test('/api/health is cached for a few seconds', async () => {
+    const a = (await request(app).get('/api/health').expect(200)).body;
+    log.error('x.after');
+    const b = (await request(app).get('/api/health').expect(200)).body;
+    assert.equal(a.errors24h, b.errors24h);
 });

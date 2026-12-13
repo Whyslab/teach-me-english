@@ -186,7 +186,6 @@ main { max-width: 1120px; margin: 0 auto; padding: 28px 24px 64px; }
 #start-training-btn.done { color: var(--green); }
 .marathon-link { align-self: center; }
 .more-main { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 4px 0 8px; }
-.more-note { font-size: .85rem; margin-bottom: 10px; }
 .intro-forms { margin-top: 6px; }
 .intro-example { margin-top: 14px; }
 
@@ -1225,3 +1224,13 @@ body { font-weight: 600; }
 .lg-warn .lg-level { background: var(--amber-dim); color: var(--amber); }
 .lg-text { overflow-wrap: anywhere; min-width: 0; }
 .lg-more > summary { cursor: pointer; font-weight: 600; font-size: 14px; padding: 12px 0; min-block-size: 44px; box-sizing: border-box; }
+
+/* Пальцем — цели не меньше 44 px (ревью 08.12: ✕ был 32, «?» и ссылки
+   «Forvo», «Сомневаюсь», «что это?» — по высоте строки текста). Вид тот же,
+   растёт только область нажатия. */
+@media (pointer: coarse) {
+    .modal-close, .icon-btn:not(.sm) { min-width: 44px; min-height: 44px; }
+    .tr-link, .tr-doubt, .link-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; }
+    .brand { min-height: 44px; }
+    .more-main .btn { min-height: 44px; }
+}

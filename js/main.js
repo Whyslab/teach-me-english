@@ -294,7 +294,7 @@ const actions = {
         if (!ok) return;
         const now = Date.now();
         for (const w of state.words) {
-            Object.assign(w, { level: 0, nextReview: now, forgetStep: 0, sm2Reps: 0, sm2Interval: 1, sm2EF: 2.5, history: [] });
+            Object.assign(w, { level: 0, nextReview: now, forgetStep: 0, sm2Reps: 0, sm2Interval: 1, sm2EF: 2.5, fsrsS: 0, fsrsD: 0, history: [] });
         }
         // Новая эпоха: иначе сервер и другие устройства вернули бы старую
         // активность при слиянии (берётся максимум).

@@ -5,7 +5,7 @@ import { state, saveWords, saveSettings, recordAnswer } from './store.js';
 import { sm2 } from './srs.js';
 import { displayWord } from './norsk.js';
 import { escapeHtml } from './util.js';
-import { $, playSound, speak, showToast } from './ui.js';
+import { $, playSound, speak, showToast, closeModal } from './ui.js';
 import {
     GAMES, GAME_SECONDS, PAIRS_PER_ROUND, PAIRS_ROUNDS, MIN_POOL,
     gamePool, pairsRounds, pairsRound, quizQuestion, truthQuestion, isRecord, formatGameValue, schedulesGameAnswer,
@@ -28,7 +28,9 @@ const timed = () => g.game === 'blitz' || g.game === 'truth';
 // ---------------------------------------------------------------------------
 // Запуск и выход
 // ---------------------------------------------------------------------------
-export function startGame(game) {
+// intro — сначала экран «Рекорд N. Побьёшь?»: игра на время не должна
+// стартовать в ту же секунду, как нажал плитку. «Ещё раз» после игры — без него.
+export function startGame(game, { intro = true } = {}) {
     if (!GAMES[game]) return;
     const pool = gamePool(state.words);
     if (pool.length < MIN_POOL) {
@@ -41,15 +43,44 @@ export function startGame(game) {
         active: true, over: false, game, pool, score: 0, mistakes: 0,
         startedAt: Date.now(), endsAt: Date.now() + GAME_SECONDS * 1000,
         q: null, recent: [], locked: false, round: 0, rounds: pairsRounds(pool), done: new Set(),
-        finishedAt: 0, pauses: 0,
+        finishedAt: 0, pauses: 0, waiting: false,
     });
     document.body.classList.add('training-mode');
     $('main-content').hidden = true;
     $('game-section').hidden = false;
     $('game-title').textContent = GAMES[game].title;
     window.scrollTo(0, 0);
+    const best = state.settings.records?.[game];
+    if (intro && best) {
+        g.waiting = true;
+        $('game-timer').textContent = '';
+        $('game-score').textContent = '';
+        $('game-stage').innerHTML = `
+        <div class="game-over game-intro">
+            <div class="game-emoji">🏁</div>
+            <div class="game-value">${escapeHtml(formatGameValue(game, best))}</div>
+            <div class="game-record">Твой рекорд. Побьёшь?</div>
+            <div class="prompt-sub">${escapeHtml(GAMES[game].hint)}</div>
+            <div class="game-actions">
+                <button class="btn btn-primary btn-lg" data-action="game-begin">Старт ⏎</button>
+            </div>
+        </div>`;
+        $('game-hint').textContent = 'Enter — старт · Esc — выйти';
+        $('game-stage').querySelector('[data-action="game-begin"]')?.focus({ preventScroll: true });
+        return;
+    }
+    begin();
+}
+
+// Таймер и первый вопрос — только теперь: время на экране рекорда не идёт.
+function begin() {
+    if (!g.active || g.over) return;
+    g.waiting = false;
+    g.startedAt = Date.now();
+    g.endsAt = g.startedAt + GAME_SECONDS * 1000;
+    clearInterval(g.timer);
     g.timer = setInterval(tick, 100);
-    if (game === 'pairs') nextRound(); else nextQuestion();
+    if (g.game === 'pairs') nextRound(); else nextQuestion();
     tick();
 }
 
@@ -296,8 +327,12 @@ export function handleGameKey(e) {
     if (e.key === 'Escape') { stopGame(); return true; }
     if (g.over) {
         // Пауза после конца: Enter, нажатый на последний вопрос, не перезапускает игру.
-        if (e.key === 'Enter' && !e.repeat && Date.now() - g.overAt > 600) startGame(g.game);
+        if (e.key === 'Enter' && !e.repeat && Date.now() - g.overAt > 600) startGame(g.game, { intro: false });
         return e.key === 'Enter';
+    }
+    if (g.waiting) {
+        if (e.key === 'Enter' && !e.repeat) begin();
+        return e.key === 'Enter' || e.key === ' ';
     }
     if (e.repeat) return true;
     if (g.game === 'pairs') {
@@ -318,7 +353,10 @@ export function handleGameKey(e) {
 export const gameActions = {
     'start-game'(el) { startGame(el.dataset.game); },
     'game-stop'() { stopGame(); },
-    'game-again'() { if (g.game) startGame(g.game); },
+    'game-again'() { if (g.game) startGame(g.game, { intro: false }); },
+    'game-begin'() { if (g.waiting) begin(); },
+    // Из итогов урока и с главной, когда всё повторено.
+    'play-blitz'() { closeModal('results-modal'); startGame('blitz'); },
     'game-choose'(el) { choose(Number(el.dataset.index)); },
     'game-truth'(el) { judge(el.dataset.value === '1'); },
     'game-pair'(el) { pickPair(el.dataset.side, Number(el.dataset.index)); },

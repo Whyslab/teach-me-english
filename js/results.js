@@ -5,6 +5,7 @@ import { escapeHtml, plural } from './util.js';
 import { displayWord } from './norsk.js';
 import { $, openModal, playSound } from './ui.js';
 import { t } from './session.js';
+import { gamePool, MIN_POOL } from './game-logic.js';
 
 export function showResults() {
     const total = t.correct + t.wrong;
@@ -49,6 +50,8 @@ export function showResults() {
     }).queue.length : 0;
     $('results-more').hidden = !left;
     $('results-more').textContent = 'Ещё урок';
+    // После урока — минута игры: те же слова, но в другом темпе.
+    $('results-game').hidden = !t.lesson || gamePool(state.words).length < MIN_POOL;
     $('results-done').classList.toggle('btn-primary', !left);
     $('results-done').classList.toggle('btn-ghost', Boolean(left));
     // Вышел по Esc посреди урока — это не «пройден».

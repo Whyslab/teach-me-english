@@ -1,12 +1,13 @@
 // Список слов на главной: фильтры, сортировка, карточки, массовые действия.
 import { state, saveWords, introducedToday } from './store.js';
-import { selectSession, isNew, isHard, isLeech, lapses, normalizeWord, LEECH_CURED_STREAK } from './srs.js';
+import { selectSession, isNew, isHard, isLeech, lapses, normalizeWord, LEECH_CURED_STREAK, backlogPlan, lastReview } from './srs.js';
 import { requestMnemonic, requestExample } from './coach.js';
-import { escapeHtml, escapeAttr, highlightMatch, plural } from './util.js';
+import { escapeHtml, escapeAttr, highlightMatch, plural, toDayKey } from './util.js';
 import { GENDERS, POS, displayWord, formsHtml, lookupUrls } from './norsk.js';
 import { $, showToast, showConfirm, openModal, closeModal, speak } from './ui.js';
 import { lessonSize } from './lesson.js';
 import { fillWordForm, readWordForm, syncGrammarVisibility } from './wordform.js';
+import { gamePool, MIN_POOL } from './game-logic.js';
 
 const PAGE = 100;
 
@@ -278,6 +279,21 @@ export function lessonLine(reviews, fresh, overLimit = 0) {
     return parts.join(' · ');
 }
 
+// Слова, повторённые сегодня (первый ответ дня был сегодня, слово не новое).
+function reviewedToday(words, now = Date.now()) {
+    const today = toDayKey(now);
+    return words.filter(w => (w.history?.length || 0) > 1 && toDayKey(lastReview(w)?.ts) === today).length;
+}
+
+// «Долг после перерыва: 143. Сегодня — 48 самых срочных (≈ 18 мин), остальное за 2 дня.»
+export function backlogLine(p) {
+    const mins = Math.max(1, Math.round(p.left * 1.5 * 15 / 60));
+    if (p.left === 0) return `План на сегодня выполнен: ${p.done} повторено. Остальное — завтра, можно и сейчас.`;
+    const rest = p.days - 1;
+    return `После перерыва ждут ${p.total}. Сегодня — ${p.today} самых срочных${p.done ? ` (осталось ${p.left})` : ''}, ≈ ${mins} мин`
+        + (rest === 1 ? '; остальное — завтра.' : rest > 1 ? `; остальное за ${rest} ${plural(rest, ['день', 'дня', 'дней'])}.` : '.');
+}
+
 function renderStartButton() {
     const btn = $('start-training-btn');
     const lesson = $('lesson-btn');
@@ -292,20 +308,27 @@ function renderStartButton() {
         // Число на кнопке обещало «23», а урок берёт ~8 слов — число теперь в
         // строке под кнопкой, вместе с временем.
         lesson.textContent = 'Продолжить';
+        lesson.dataset.action = 'start-lesson';
         lesson.classList.remove('done');
         if (title) title.textContent = reviews.length ? 'Пора повторить' : 'Новые слова ждут';
     } else {
         btn.textContent = 'На сегодня всё';
         btn.classList.add('done');
-        lesson.textContent = 'На сегодня всё';
-        lesson.classList.add('done');
+        // Всё повторено — вместо серой кнопки предложить минуту игры (если
+        // для игр хватает знакомых слов).
+        const play = gamePool(state.words).length >= MIN_POOL;
+        lesson.textContent = play ? 'Сыграй: Молния 60 с' : 'На сегодня всё';
+        lesson.dataset.action = play ? 'play-blitz' : 'start-lesson';
+        lesson.classList.toggle('done', !play);
         if (title) title.textContent = state.words.length ? 'Всё повторено' : 'Добро пожаловать';
     }
     const date = $('hero-date');
     if (date) date.textContent = new Date().toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
     const hint = $('start-hint');
     if (hint) {
+        const plan = backlogPlan(reviews.length, reviewedToday(state.words));
         hint.textContent = !state.words.length ? 'Добавь слова — и начнём.'
+            : plan && reviews.length ? backlogLine(plan)
             : paused && waiting ? `Новые на паузе: к повторению ${state.settings.pauseNewAt} и больше — сначала разбери долг.`
             : total > 0 ? lessonLine(reviews, fresh, paused ? 0 : waiting - fresh.length)
             : waiting ? `Новые слова откроются завтра (лимит ${state.settings.newPerDay} в день). А пока — игры ниже.`
@@ -386,7 +409,9 @@ function saveEdit() {
         return;
     }
     // Запоминалка придумана для старого слова — после замены слова она врёт.
-    const renamed = w.mnemonic && data.original.trim().toLowerCase() !== String(w.original).trim().toLowerCase();
+    // Артикль (en bil → bil) — то же слово, запоминалка остаётся.
+    const bare = (s) => String(s).trim().toLowerCase().replace(/^(en|ei|et)\s+/, '');
+    const renamed = w.mnemonic && bare(data.original) !== bare(w.original);
     Object.assign(w, normalizeWord({ ...w, ...data, ...(renamed ? { mnemonic: '' } : {}) }));
     if (renamed) showToast('Слово изменилось — старая запоминалка удалена. Новую можно попросить в окне слова (💡).', 'info', 4500);
     saveWords();
@@ -563,7 +588,7 @@ export const listActions = {
         if (!await showConfirm(`Сбросить прогресс у ${view.selected.size} ${plural(view.selected.size, ['слова', 'слов', 'слов'])}?`, 'Сбросить')) return;
         for (const w of state.words) {
             if (!view.selected.has(w.id)) continue;
-            Object.assign(w, { level: 0, nextReview: Date.now(), forgetStep: 0, sm2Reps: 0, sm2Interval: 1, sm2EF: 2.5, history: [] });
+            Object.assign(w, { level: 0, nextReview: Date.now(), forgetStep: 0, sm2Reps: 0, sm2Interval: 1, sm2EF: 2.5, fsrsS: 0, fsrsD: 0, history: [] });
         }
         saveWords();
         view.selected.clear();
