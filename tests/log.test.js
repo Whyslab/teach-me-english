@@ -1,5 +1,5 @@
 // Журнал сервера (log.js), наблюдение (monitor.js), чистка кеша озвучки
-// и журнал браузера (js/log.js, js/logview-core.js).
+// и журнал браузера (js/log.js, js/journal-core.js).
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -398,10 +398,10 @@ test('client log entries pass the server validation as they are built', async ()
 });
 
 // ---------------------------------------------------------------------------
-// js/logview-core.js — текст для страницы «Журнал»
+// js/journal-core.js — текст для страницы «Журнал»
 // ---------------------------------------------------------------------------
 test('journal page titles: known events in words, unknown as name and fields', async () => {
-    const { titleOf, timeLabel, ago, asText } = await load('logview-core.js');
+    const { titleOf, timeLabel, ago, asText } = await load('journal-core.js');
     assert.equal(titleOf({ event: 'sync.rejected', fields: { word: 'hus', why: 'tags' } }), 'Сервер не принял слово «hus»: поле tags');
     assert.equal(titleOf({ event: 'ai.failed', fields: { op: 'mnemonic', err: 'HTTP 429' } }), 'ИИ: ни одна модель не справилась (mnemonic) — HTTP 429');
     assert.equal(titleOf({ event: 'client.tts.play_failed', fields: { dev: 'iPhone', msg: 'NotSupportedError', count: '3' } }), 'tts.play_failed (iPhone): NotSupportedError ×3');

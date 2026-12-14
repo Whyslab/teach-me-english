@@ -1,10 +1,13 @@
 // Страница «Журнал» (Настройки → Журнал и состояние): что сломалось и когда.
 // Состояние сервера (/api/health), сохранённые предупреждения и ошибки,
 // ошибки этого устройства, ещё не дошедшие до сервера, и последние события.
+// Имя файла не logview.js: в EasyPrivacy (uBlock Origin по умолчанию) есть правило
+// /logview.js — файл блокировался, импорт в main.js падал, и всё приложение
+// оставалось пустым (14.12.2026). Новые имена сверять со списками фильтров.
 import { $, openModal } from './ui.js';
 import { escapeHtml } from './util.js';
 import { clientLog } from './log.js';
-import { titleOf, timeLabel, ago, subsystemName, asText } from './logview-core.js';
+import { titleOf, timeLabel, ago, subsystemName, asText } from './journal-core.js';
 
 let last = null;
 let request = 0;

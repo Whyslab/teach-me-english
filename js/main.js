@@ -25,7 +25,7 @@ import { shotActions, initShot } from './shot.js';
 import { openTatoeba, tatoebaActions } from './tatoeba.js';
 import { readingActions, onReadingAdded } from './reading.js';
 import { clientLog } from './log.js';
-import { logActions, openLog } from './logview.js';
+import { logActions, openLog } from './journal.js';
 import { tapActions } from './tapword.js';
 import { handsfreeActions } from './handsfree.js';
 import { sharedWord, withoutShareParams, SHARE_MAX_WORDS } from './share.js';
